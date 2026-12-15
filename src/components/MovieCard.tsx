@@ -1,0 +1,125 @@
+'use client';
+
+import React from 'react';
+import Link from 'next/link';
+import { Film, Info, Play } from 'lucide-react';
+import { useStore } from './StoreProvider';
+import type { UnifiedMovie } from '@/lib/types';
+
+export function buildWatchHref(movie: {
+  primarySourceId: string;
+  primarySlug: string;
+  name: string;
+  originName?: string;
+  year?: number;
+  episodeSlug?: string;
+}): string {
+  const params = new URLSearchParams();
+  if (movie.name) params.set('title', movie.name);
+  if (movie.originName) params.set('origin', movie.originName);
+  if (movie.year) params.set('year', String(movie.year));
+  if (movie.episodeSlug) params.set('ep', movie.episodeSlug);
+  const qs = params.toString();
+  return `/watch/${encodeURIComponent(movie.primarySourceId)}/${encodeURIComponent(
+    movie.primarySlug
+  )}${qs ? `?${qs}` : ''}`;
+}
+
+export function MovieCard({ movie }: { movie: UnifiedMovie }) {
+  const { openQuickView } = useStore();
+  const href = buildWatchHref(movie);
+  const poster = movie.posterUrl || movie.thumbUrl;
+
+  return (
+    <Link
+      href={href}
+      className="group relative flex flex-col overflow-hidden rounded-xl border border-cinema-border/70 bg-cinema-surface transition-all duration-200 hover:-translate-y-1 hover:border-cinema-gold/60 hover:shadow-xl hover:shadow-black/40"
+    >
+      <div className="relative aspect-[2/3] w-full overflow-hidden bg-cinema-elevated">
+        {poster ? (
+          <img
+            src={poster}
+            alt={movie.name}
+            loading="lazy"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center text-cinema-muted">
+            <Film className="h-10 w-10 opacity-40" />
+          </div>
+        )}
+
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-cinema-bg via-transparent to-black/30 opacity-85" />
+
+        <div className="absolute left-2 top-2 flex flex-wrap gap-1">
+          {movie.quality && (
+            <span className="rounded bg-cinema-bg/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cinema-gold backdrop-blur-sm">
+              {movie.quality}
+            </span>
+          )}
+          {movie.episodeCurrent && (
+            <span className="rounded bg-cinema-bg/85 px-1.5 py-0.5 text-[10px] font-medium text-cinema-text backdrop-blur-sm">
+              {movie.episodeCurrent}
+            </span>
+          )}
+        </div>
+
+        {movie.sources.length > 0 && (
+          <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1">
+            {movie.sources.map((src) => (
+              <span
+                key={src.sourceId}
+                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-sm ${
+                  src.supportsHls
+                    ? 'bg-cinema-gold/90 text-cinema-bg'
+                    : 'bg-cinema-elevated/90 text-cinema-text'
+                }`}
+              >
+                {src.sourceName}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-cinema-gold text-cinema-bg shadow-lg">
+            <Play className="ml-0.5 h-5 w-5 fill-current" />
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openQuickView(movie);
+          }}
+          aria-label={`Xem nhanh ${movie.name}`}
+          title="Xem nhanh"
+          className="absolute right-2 top-2 z-10 rounded-lg bg-cinema-bg/85 p-1.5 text-cinema-text opacity-0 backdrop-blur-sm transition-opacity hover:text-cinema-gold group-hover:opacity-100 focus:opacity-100"
+        >
+          <Info className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="flex flex-1 flex-col justify-between p-2.5">
+        <div>
+          <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-cinema-text group-hover:text-cinema-gold transition-colors">
+            {movie.name}
+          </h3>
+          <p className="mt-0.5 line-clamp-1 text-xs text-cinema-muted">
+            {movie.originName}
+          </p>
+        </div>
+        <div className="mt-2 flex items-center justify-between text-[11px] text-cinema-muted">
+          <span className="font-mono">{movie.year || '—'}</span>
+          {movie.sources.length > 1 && (
+            <span className="text-cinema-gold font-medium">
+              {movie.sources.length} nguồn
+            </span>
+          )}
+        </div>
+      </div>
+    </Link>
+  );
+}

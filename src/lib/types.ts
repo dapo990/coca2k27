@@ -1,0 +1,209 @@
+export type SourceAdapterType = 'ophim-v1' | 'nguonc-v1' | 'vsmov-v1';
+
+export interface CatalogFilters {
+  type?: string;
+  genre?: string;
+  country?: string;
+  year?: number;
+  sortField?: 'modified.time' | 'year' | '_id';
+  sortType?: 'desc' | 'asc';
+}
+
+export interface SourceConfig {
+  id: string;
+  name: string;
+  baseUrl: string;
+  imageCdn?: string;
+  adapter: SourceAdapterType;
+  enabled: boolean;
+  builtIn: boolean;
+  priority: number;
+  supportsHls: boolean;
+}
+
+export interface MovieSourceRef {
+  sourceId: string;
+  sourceName: string;
+  slug: string;
+  supportsHls: boolean;
+  episodeCurrent?: string;
+  quality?: string;
+  lang?: string;
+}
+
+export interface MovieSummary {
+  sourceId: string;
+  sourceName: string;
+  supportsHls: boolean;
+  slug: string;
+  name: string;
+  originName: string;
+  year?: number;
+  posterUrl: string;
+  thumbUrl: string;
+  quality?: string;
+  lang?: string;
+  episodeCurrent?: string;
+  time?: string;
+  type?: string;
+}
+
+export interface UnifiedMovie {
+  canonicalKey: string;
+  primarySourceId: string;
+  primarySlug: string;
+  name: string;
+  originName: string;
+  year?: number;
+  posterUrl: string;
+  thumbUrl: string;
+  quality?: string;
+  lang?: string;
+  episodeCurrent?: string;
+  time?: string;
+  type?: string;
+  sources: MovieSourceRef[];
+}
+
+export interface EpisodeItem {
+  name: string;
+  slug: string;
+  linkM3u8?: string;
+  linkEmbed?: string;
+}
+
+export interface EpisodeServer {
+  serverName: string;
+  episodes: EpisodeItem[];
+}
+
+export interface SourceDetailMatch {
+  sourceId: string;
+  sourceName: string;
+  slug: string;
+  supportsHls: boolean;
+  servers: EpisodeServer[];
+  latencyMs: number;
+  error?: string;
+}
+
+export interface MovieMetadata {
+  name: string;
+  originName: string;
+  slug: string;
+  content: string;
+  type?: string;
+  status?: string;
+  posterUrl: string;
+  thumbUrl: string;
+  time?: string;
+  episodeCurrent?: string;
+  episodeTotal?: string;
+  quality?: string;
+  lang?: string;
+  year?: number;
+  actors: string[];
+  directors: string[];
+  categories: { name: string; slug: string }[];
+  countries: { name: string; slug: string }[];
+  trailerUrl?: string;
+}
+
+export interface UnifiedMovieDetail {
+  movie: MovieMetadata;
+  matches: SourceDetailMatch[];
+  primarySourceId: string;
+  primarySlug: string;
+}
+
+export interface SourceStatus {
+  sourceId: string;
+  sourceName: string;
+  ok: boolean;
+  count: number;
+  latencyMs: number;
+  error?: string;
+}
+
+export interface SourceHealthResult {
+  sourceId: string;
+  ok: boolean;
+  latencyMs: number;
+  sampleCount: number;
+  error?: string;
+  checkedAt: number;
+}
+
+export interface WatchHistoryEntry {
+  canonicalKey: string;
+  sourceId: string;
+  slug: string;
+  name: string;
+  originName: string;
+  posterUrl: string;
+  thumbUrl: string;
+  episodeSlug: string;
+  episodeName: string;
+  serverName: string;
+  currentTime: number;
+  duration: number;
+  updatedAt: number;
+  year?: number;
+}
+
+export interface FavoriteEntry {
+  canonicalKey: string;
+  sourceId: string;
+  slug: string;
+  name: string;
+  originName: string;
+  posterUrl: string;
+  thumbUrl: string;
+  year?: number;
+  quality?: string;
+  episodeCurrent?: string;
+  addedAt: number;
+}
+
+export interface PlayerPrefs {
+  stripAds: boolean;
+  proxyHls: boolean;
+  autoNext: boolean;
+  playbackRate: number;
+  volume: number;
+  muted: boolean;
+  sandboxEmbed: boolean;
+  skipIntroSeconds: number;
+  autoSkipIntro: boolean;
+  autoSkipOutroSeconds: number;
+  autoPlayHeroTrailer: boolean;
+  christmasTheme: boolean;
+}
+
+export type WatchedEpisodesMap = Record<string, string[]>;
+
+export interface UserPlaylist {
+  id: string;
+  name: string;
+  createdAt: number;
+  items: FavoriteEntry[];
+}
+
+export interface ShowSkipRule {
+  introSec: number;
+  outroSec: number;
+}
+
+export type ShowSkipConfigMap = Record<string, ShowSkipRule>;
+
+export interface BackupPayloadV1 {
+  version: 1;
+  exportedAt: string;
+  sources: SourceConfig[];
+  history: WatchHistoryEntry[];
+  favorites: FavoriteEntry[];
+  prefs: PlayerPrefs;
+  watchedEpisodes?: WatchedEpisodesMap;
+  playlists?: UserPlaylist[];
+  skipConfig?: ShowSkipConfigMap;
+}
