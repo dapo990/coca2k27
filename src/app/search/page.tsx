@@ -1,10 +1,11 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Layers, Loader2, Search } from 'lucide-react';
+import { Layers, Loader2, Search, X } from 'lucide-react';
 import { MovieCard } from '@/components/MovieCard';
 import { useStore } from '@/components/StoreProvider';
+import { buildRelatedSearchChips, POPULAR_SEARCH_CHIPS } from '@/lib/searchSuggestions';
 import type { SourceStatus, UnifiedMovie } from '@/lib/types';
 
 function SearchContent() {
@@ -14,6 +15,7 @@ function SearchContent() {
   const { hydrated, sources } = useStore();
 
   const [inputValue, setInputValue] = useState(initialQuery);
+  const [activeKeyword, setActiveKeyword] = useState(initialQuery);
   const [mergeDuplicates, setMergeDuplicates] = useState(true);
   const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>('all');
   const [results, setResults] = useState<UnifiedMovie[]>([]);
@@ -22,15 +24,33 @@ function SearchContent() {
 
   useEffect(() => {
     setInputValue(initialQuery);
+    setActiveKeyword(initialQuery);
   }, [initialQuery]);
 
+  // Live debounced search as user types on desktop/mobile
   useEffect(() => {
-    if (!hydrated || !initialQuery.trim()) {
-      setResults([]);
+    const trimmed = inputValue.trim();
+    const timer = setTimeout(() => {
+      if (trimmed.length >= 2 || trimmed.length === 0) {
+        setActiveKeyword(trimmed);
+      }
+    }, 320);
+    return () => clearTimeout(timer);
+  }, [inputValue]);
+
+  useEffect(() => {
+    const kw = activeKeyword.trim();
+    if (!hydrated || kw.length < 2) {
+      if (kw.length === 0) {
+        setResults([]);
+        setStatuses([]);
+      }
       return;
     }
 
+    const controller = new AbortController();
     let cancelled = false;
+
     async function runSearch() {
       setLoading(true);
       try {
@@ -39,10 +59,11 @@ function SearchContent() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             sources,
-            keyword: initialQuery,
+            keyword: kw,
             page: 1,
             merge: mergeDuplicates,
           }),
+          signal: controller.signal,
         });
         if (res.ok && !cancelled) {
           const data = (await res.json()) as {
@@ -52,6 +73,8 @@ function SearchContent() {
           setResults(data.items || []);
           setStatuses(data.sourceStatuses || []);
         }
+      } catch {
+        // Ignore aborted searches
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -60,14 +83,26 @@ function SearchContent() {
     runSearch();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [hydrated, initialQuery, mergeDuplicates, sources]);
+  }, [hydrated, activeKeyword, mergeDuplicates, sources]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const q = inputValue.trim();
     if (!q) return;
-    router.push(`/search?q=${encodeURIComponent(q)}`);
+    setActiveKeyword(q);
+    router.replace(`/search?q=${encodeURIComponent(q)}`);
+  };
+
+  const handleChipClick = (chip: string) => {
+    setInputValue(chip);
+    setActiveKeyword(chip);
+    setSelectedSourceFilter('all');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('phimgop:search-sync', { detail: chip }));
+    }
+    router.replace(`/search?q=${encodeURIComponent(chip)}`);
   };
 
   const displayedResults =
@@ -75,31 +110,84 @@ function SearchContent() {
       ? results
       : results.filter((m) => m.sources.some((s) => s.sourceId === selectedSourceFilter));
 
-  return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 pb-16">
-      <div className="space-y-4">
-        <h1 className="text-2xl font-bold text-cinema-text">
-          Tìm kiếm phim đa nguồn
-        </h1>
+  const relatedChips = useMemo(
+    () => buildRelatedSearchChips(activeKeyword, results, 8),
+    [activeKeyword, results]
+  );
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">
+  return (
+    <div className="mx-auto max-w-7xl space-y-6 px-3 sm:px-6 py-6 sm:py-8 pb-16">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-xl sm:text-2xl font-bold text-cinema-text">
+            {activeKeyword.trim().length >= 2
+              ? `Kết quả tìm kiếm cho “${activeKeyword.trim()}”`
+              : 'Tìm kiếm phim đa nguồn'}
+          </h1>
+          {activeKeyword.trim().length >= 2 && (
+            <span className="text-xs font-mono text-cinema-gold">
+              {displayedResults.length} phim khớp
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:hidden">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-cinema-muted" />
+            <Search className="pointer-events-none absolute left-3.5 top-3.5 sm:top-3 h-4 w-4 text-cinema-muted" />
             <input
               type="search"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
-              placeholder="Nhập tên phim tiếng Việt hoặc tên gốc..."
-              className="w-full rounded-xl border border-cinema-border bg-cinema-surface py-2.5 pl-10 pr-4 text-sm text-cinema-text focus:border-cinema-gold focus:outline-none"
+              placeholder="Nhập tên phim, nhân vật, thể loại..."
+              className="w-full rounded-xl border border-cinema-border bg-black/60 py-2.5 pl-10 pr-10 text-base sm:text-sm text-cinema-text focus:border-cinema-gold focus:outline-none focus:ring-1 focus:ring-cinema-gold"
             />
+            {inputValue && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInputValue('');
+                  setActiveKeyword('');
+                  setResults([]);
+                  router.replace('/search');
+                }}
+                aria-label="Xóa từ khóa tìm kiếm"
+                className="absolute right-3 top-3 sm:top-2.5 text-cinema-muted hover:text-cinema-text"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
           <button
             type="submit"
-            className="rounded-xl bg-cinema-gold px-6 py-2.5 text-sm font-bold text-cinema-bg hover:bg-cinema-goldHover"
+            className="rounded-xl bg-cinema-gold px-6 py-2.5 text-sm font-bold text-cinema-bg hover:bg-cinema-goldHover transition-colors"
           >
             Tìm kiếm
           </button>
         </form>
+
+        {/* Netflix-style Related Exploration Chips */}
+        <div
+          data-search-page-chips="true"
+          className="flex flex-wrap items-center gap-2 text-xs"
+        >
+          <span className="text-cinema-muted font-medium">
+            {activeKeyword.trim().length >= 2
+              ? 'Khám phá các nội dung liên quan đến:'
+              : 'Tìm kiếm phổ biến:'}
+          </span>
+          {(activeKeyword.trim().length >= 2 ? relatedChips : POPULAR_SEARCH_CHIPS).map(
+            (chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => handleChipClick(chip)}
+                className="rounded-full border border-cinema-border bg-cinema-surface/80 px-3 py-1 text-cinema-text hover:border-cinema-gold hover:text-cinema-gold transition-colors"
+              >
+                {chip}
+              </button>
+            )
+          )}
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cinema-border bg-cinema-surface/70 px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -148,21 +236,25 @@ function SearchContent() {
         </div>
       </div>
 
-      {loading ? (
-        <div className="flex min-h-[240px] items-center justify-center gap-3 text-sm text-cinema-muted">
-          <Loader2 className="h-5 w-5 animate-spin text-cinema-gold" />
-          <span>Đang tìm trên tất cả nguồn đang bật...</span>
+      {loading && displayedResults.length === 0 ? (
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {Array.from({ length: 12 }).map((_, i) => (
+            <div
+              key={i}
+              className="aspect-[2/3] animate-pulse rounded-xl bg-cinema-surface"
+            />
+          ))}
         </div>
-      ) : !initialQuery.trim() ? (
+      ) : activeKeyword.trim().length < 2 ? (
         <div className="rounded-2xl border border-cinema-border bg-cinema-surface/50 p-10 text-center text-sm text-cinema-muted">
-          Nhập từ khóa để tìm đồng thời trên KKPhim, NguonC và các nguồn tùy chỉnh của bạn.
+          Nhập từ khóa hoặc bấm gợi ý phía trên để tìm đồng thời trên KKPhim, Phim4K, NguonC và các nguồn của bạn.
         </div>
       ) : displayedResults.length === 0 ? (
         <div className="rounded-2xl border border-cinema-border bg-cinema-surface/50 p-10 text-center text-sm text-cinema-muted">
-          Không tìm thấy phim phù hợp cho &ldquo;{initialQuery}&rdquo;. Thử từ khóa ngắn hơn hoặc bật thêm nguồn trong mục Nguồn phim.
+          Không tìm thấy phim phù hợp cho &ldquo;{activeKeyword}&rdquo;. Thử từ khóa ngắn hơn hoặc bật thêm nguồn trong mục Nguồn phim.
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {displayedResults.map((movie) => (
             <MovieCard key={movie.canonicalKey} movie={movie} />
           ))}

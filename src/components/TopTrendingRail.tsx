@@ -3,11 +3,24 @@
 import React, { useRef } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, Flame, Info, Play } from 'lucide-react';
+import { ImdbBadge } from './ImdbBadge';
 import { buildWatchHref } from './MovieCard';
 import { useStore } from './StoreProvider';
 import type { UnifiedMovie } from '@/lib/types';
 
-export function TopTrendingRail({ movies }: { movies: UnifiedMovie[] }) {
+export function TopTrendingRail({
+  movies,
+  onMovieHoverStart,
+  onMovieHoverEnd,
+  hoverCountdownKey = null,
+  hoverDelayMs = 5000,
+}: {
+  movies: UnifiedMovie[];
+  onMovieHoverStart?: (movie: UnifiedMovie) => void;
+  onMovieHoverEnd?: (movie: UnifiedMovie) => void;
+  hoverCountdownKey?: string | null;
+  hoverDelayMs?: number;
+}) {
   const railRef = useRef<HTMLDivElement>(null);
   const { openQuickView } = useStore();
 
@@ -61,15 +74,19 @@ export function TopTrendingRail({ movies }: { movies: UnifiedMovie[] }) {
           const href = buildWatchHref(movie);
           const poster = movie.posterUrl || movie.thumbUrl;
           const rank = idx + 1;
+          const isCountingDown = hoverCountdownKey === movie.canonicalKey;
 
           return (
             <div
               key={`top-${movie.canonicalKey}`}
-              className="group relative flex w-[180px] sm:w-[210px] shrink-0 snap-start items-end gap-1.5"
+              onMouseEnter={() => onMovieHoverStart?.(movie)}
+              onMouseLeave={() => onMovieHoverEnd?.(movie)}
+              onClick={() => onMovieHoverEnd?.(movie)}
+              className="group relative flex w-[156px] sm:w-[210px] shrink-0 snap-start items-end gap-1.5"
             >
               <span
                 aria-hidden="true"
-                className="select-none font-mono text-5xl sm:text-6xl font-black leading-none tracking-tighter text-transparent bg-clip-text bg-gradient-to-b from-cinema-gold via-cinema-gold/70 to-cinema-surface/20 pr-0.5"
+                className="select-none font-mono text-4xl sm:text-6xl font-black leading-none tracking-tighter text-transparent bg-clip-text bg-gradient-to-b from-cinema-gold via-cinema-gold/70 to-cinema-surface/20 pr-0.5"
               >
                 {rank}
               </span>
@@ -87,7 +104,14 @@ export function TopTrendingRail({ movies }: { movies: UnifiedMovie[] }) {
                     )}
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-cinema-bg via-transparent to-black/25" />
 
-                    <div className="absolute left-1.5 top-1.5 flex flex-wrap gap-1">
+                    <div className="absolute left-1.5 top-1.5 right-8 flex flex-wrap gap-1">
+                      <ImdbBadge
+                        imdbId={movie.imdbId}
+                        imdbScore={movie.imdbScore}
+                        imdbVotes={movie.imdbVotes}
+                        tmdbScore={movie.tmdbScore}
+                        size="sm"
+                      />
                       {movie.quality && (
                         <span className="rounded bg-cinema-bg/85 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cinema-gold">
                           {movie.quality}
@@ -115,6 +139,24 @@ export function TopTrendingRail({ movies }: { movies: UnifiedMovie[] }) {
                         <Play className="ml-0.5 h-4 w-4 fill-current" />
                       </span>
                     </div>
+
+                    {isCountingDown && (
+                      <>
+                        <span
+                          data-hover-countdown="true"
+                          className="pointer-events-none absolute inset-x-1.5 top-8 z-10 truncate rounded-full border border-cinema-gold/50 bg-cinema-bg/90 px-2 py-0.5 text-center text-[10px] font-semibold text-cinema-gold shadow backdrop-blur-sm"
+                        >
+                          Giữ 5s xem trailer...
+                        </span>
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1 bg-black/50">
+                          <div
+                            key={movie.canonicalKey}
+                            className="hover-trailer-progress-bar h-full w-full bg-cinema-gold"
+                            style={{ animationDuration: `${hoverDelayMs}ms` }}
+                          />
+                        </div>
+                      </>
+                    )}
                   </div>
                 </Link>
 
@@ -122,7 +164,7 @@ export function TopTrendingRail({ movies }: { movies: UnifiedMovie[] }) {
                   type="button"
                   onClick={() => openQuickView(movie)}
                   aria-label={`Xem nhanh ${movie.name}`}
-                  className="absolute right-1.5 top-1.5 z-10 rounded-lg bg-cinema-bg/85 p-1.5 text-cinema-text opacity-0 transition-opacity hover:text-cinema-gold group-hover:opacity-100 focus:opacity-100"
+                  className="absolute right-1.5 top-1.5 z-10 rounded-lg bg-cinema-bg/85 p-1.5 text-cinema-text opacity-90 sm:opacity-0 transition-opacity hover:text-cinema-gold group-hover:opacity-100 focus:opacity-100"
                 >
                   <Info className="h-3.5 w-3.5" />
                 </button>

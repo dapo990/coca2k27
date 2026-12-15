@@ -1,4 +1,5 @@
 import { fetchJsonWithRetry } from '@/lib/http';
+import { normalizeImdbId, parseRatingScore, parseVoteCount } from '@/lib/ratings';
 import type {
   CatalogFilters,
   EpisodeServer,
@@ -47,6 +48,17 @@ interface OphimListItem {
   episode_current?: string;
   time?: string;
   type?: string;
+  imdb?: {
+    id?: string | null;
+    vote_average?: number | string | null;
+    vote_count?: number | string | null;
+  };
+  tmdb?: {
+    id?: string | null;
+    type?: string | null;
+    vote_average?: number | string | null;
+    vote_count?: number | string | null;
+  };
 }
 
 interface OphimListResponse {
@@ -92,6 +104,17 @@ interface OphimDetailResponse {
     category?: { name?: string; slug?: string }[];
     country?: { name?: string; slug?: string }[];
     trailer_url?: string;
+    imdb?: {
+      id?: string | null;
+      vote_average?: number | string | null;
+      vote_count?: number | string | null;
+    };
+    tmdb?: {
+      id?: string | null;
+      type?: string | null;
+      vote_average?: number | string | null;
+      vote_count?: number | string | null;
+    };
   };
   episodes?: {
     server_name?: string;
@@ -131,6 +154,10 @@ function mapOphimItems(
         episodeCurrent: item.episode_current || undefined,
         time: item.time || undefined,
         type: item.type || undefined,
+        imdbId: normalizeImdbId(item.imdb?.id),
+        imdbScore: parseRatingScore(item.imdb?.vote_average),
+        imdbVotes: parseVoteCount(item.imdb?.vote_count),
+        tmdbScore: parseRatingScore(item.tmdb?.vote_average),
       };
     });
 }
@@ -308,6 +335,10 @@ export async function fetchOphimDetail(
           .map((c) => ({ name: String(c.name), slug: String(c.slug) }))
       : [],
     trailerUrl: m.trailer_url || undefined,
+    imdbId: normalizeImdbId(m.imdb?.id),
+    imdbScore: parseRatingScore(m.imdb?.vote_average),
+    imdbVotes: parseVoteCount(m.imdb?.vote_count),
+    tmdbScore: parseRatingScore(m.tmdb?.vote_average),
   };
 
   const servers: EpisodeServer[] = Array.isArray(data.episodes)

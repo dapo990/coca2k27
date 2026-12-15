@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -10,16 +10,17 @@ import {
   Film,
   Layers,
   Loader2,
-  Menu,
   Search,
   Snowflake,
   Sparkles,
   Tv,
   X,
 } from 'lucide-react';
+import { MovieCard } from './MovieCard';
 import { useStore } from './StoreProvider';
 import { CHRISTMAS_BULB_COLORS } from '@/lib/christmas';
-import type { UnifiedMovie } from '@/lib/types';
+import { buildRelatedSearchChips, POPULAR_SEARCH_CHIPS } from '@/lib/searchSuggestions';
+import type { SourceStatus, UnifiedMovie } from '@/lib/types';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Trang chủ', icon: Clapperboard },
@@ -42,20 +43,63 @@ export function Navbar() {
     updatePrefs,
     canInstallPwa,
     promptInstallPwa,
+    quickViewMovie,
+    isSourcesDrawerOpen,
   } = useStore();
 
   const [query, setQuery] = useState('');
   const [quickResults, setQuickResults] = useState<UnifiedMovie[]>([]);
+  const [searchStatuses, setSearchStatuses] = useState<SourceStatus[]>([]);
+  const [searchSourceFilter, setSearchSourceFilter] = useState<string>('all');
   const [isSearching, setIsSearching] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const mobileInputRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
 
   const enabledCount = sources.filter((s) => s.enabled).length;
   const showChristmas = hydrated && prefs.christmasTheme;
   const isWatchRoute = (pathname || '').startsWith('/watch/');
+  const isSearchPage = pathname === '/search';
+  const isDesktopOverlayOpen =
+    desktopSearchOpen && query.trim().length >= 2 && !isSearchPage;
+  const skipNextSearchUrlSyncRef = useRef(false);
+
+  useEffect(() => {
+    setDesktopSearchOpen(false);
+    setDropdownOpen(false);
+    setMobileSearchOpen(false);
+    if (pathname === '/search' && typeof window !== 'undefined') {
+      const urlQ = new URLSearchParams(window.location.search).get('q') || '';
+      skipNextSearchUrlSyncRef.current = true;
+      setQuery(urlQ);
+    }
+  }, [pathname]);
+
+  useEffect(() => {
+    const onSearchSync = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (typeof detail === 'string') {
+        skipNextSearchUrlSyncRef.current = true;
+        setQuery(detail);
+      }
+    };
+    window.addEventListener('phimgop:search-sync', onSearchSync);
+    return () => window.removeEventListener('phimgop:search-sync', onSearchSync);
+  }, []);
+
+  useEffect(() => {
+    if (!isDesktopOverlayOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isDesktopOverlayOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -68,29 +112,69 @@ export function Navbar() {
 
       if ((e.key === '/' && !inInput) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
         e.preventDefault();
-        inputRef.current?.focus();
+        if (window.innerWidth < 640) {
+          setMobileSearchOpen(true);
+          setTimeout(() => mobileInputRef.current?.focus(), 40);
+        } else {
+          setDesktopSearchOpen(true);
+          setTimeout(() => inputRef.current?.focus(), 40);
+        }
       } else if (e.key === 'Escape') {
+        if (quickViewMovie || isSourcesDrawerOpen) return;
         setDropdownOpen(false);
+        setMobileSearchOpen(false);
+        setDesktopSearchOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [quickViewMovie, isSourcesDrawerOpen]);
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+      if (quickViewMovie || isSourcesDrawerOpen) return;
+      const node = e.target as Node;
+      if (e.target instanceof Element && e.target.closest('[role="dialog"]')) {
+        return;
+      }
+      const inHeader = Boolean(boxRef.current?.contains(node));
+      const inOverlay = Boolean(overlayRef.current?.contains(node));
+      if (!inHeader && !inOverlay) {
         setDropdownOpen(false);
+        setDesktopSearchOpen(false);
       }
     };
     document.addEventListener('mousedown', onClickOutside);
     return () => document.removeEventListener('mousedown', onClickOutside);
-  }, []);
+  }, [quickViewMovie, isSourcesDrawerOpen]);
+
+  useEffect(() => {
+    if (!isSearchPage) return;
+    if (skipNextSearchUrlSyncRef.current) {
+      skipNextSearchUrlSyncRef.current = false;
+      return;
+    }
+
+    const trimmed = query.trim();
+    const timer = setTimeout(() => {
+      if (trimmed.length >= 2) {
+        router.replace(`/search?q=${encodeURIComponent(trimmed)}`);
+      } else if (trimmed.length === 0) {
+        router.replace('/search');
+      }
+    }, 280);
+
+    return () => clearTimeout(timer);
+  }, [isSearchPage, query, router]);
 
   useEffect(() => {
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      setQuickResults([]);
+    if (trimmed.length < 2 || isSearchPage) {
+      if (trimmed.length < 2) {
+        setQuickResults([]);
+        setSearchStatuses([]);
+        setSearchSourceFilter('all');
+      }
       setIsSearching(false);
       return;
     }
@@ -106,8 +190,12 @@ export function Navbar() {
           signal: controller.signal,
         });
         if (res.ok) {
-          const data = (await res.json()) as { items?: UnifiedMovie[] };
-          setQuickResults((data.items || []).slice(0, 6));
+          const data = (await res.json()) as {
+            items?: UnifiedMovie[];
+            sourceStatuses?: SourceStatus[];
+          };
+          setQuickResults((data.items || []).slice(0, 24));
+          setSearchStatuses(data.sourceStatuses || []);
           setDropdownOpen(true);
         }
       } catch {
@@ -121,248 +209,315 @@ export function Navbar() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, sources]);
+  }, [query, sources, isSearchPage]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = query.trim();
     if (!trimmed) return;
     setDropdownOpen(false);
-    setMobileMenuOpen(false);
+    setMobileSearchOpen(false);
+    setDesktopSearchOpen(false);
     router.push(`/search?q=${encodeURIComponent(trimmed)}`);
   };
 
+  const handleSelectChip = (chip: string) => {
+    setQuery(chip);
+    setSearchSourceFilter('all');
+    setDesktopSearchOpen(true);
+    setTimeout(() => inputRef.current?.focus(), 40);
+  };
+
+  const filteredOverlayResults = useMemo(() => {
+    if (searchSourceFilter === 'all') return quickResults;
+    return quickResults.filter((m) =>
+      m.sources.some((s) => s.sourceId === searchSourceFilter)
+    );
+  }, [quickResults, searchSourceFilter]);
+
+  const relatedChips = useMemo(
+    () => buildRelatedSearchChips(query, quickResults, 8),
+    [query, quickResults]
+  );
+
   return (
-    <header className="sticky top-0 z-40 border-b border-cinema-border/80 bg-cinema-bg/90 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
-        <div className="flex items-center gap-6">
-          <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
-            <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-cinema-gold text-cinema-bg font-bold shadow-sm transition-transform group-hover:scale-105">
-              {showChristmas && (
-                <svg
-                  data-christmas-hat="true"
-                  aria-hidden="true"
-                  viewBox="0 0 32 26"
-                  className="pointer-events-none absolute -left-2 -top-2.5 h-5 w-6 -rotate-12 drop-shadow"
-                >
-                  <path d="M5 18 C7 6, 17 2, 26 7 C22 10, 21 14, 22 18 Z" fill="#E05A47" />
-                  <circle cx="27" cy="7" r="3" fill="#F8FAFC" />
-                  <rect x="3" y="16" width="21" height="5" rx="2.5" fill="#F8FAFC" />
-                </svg>
-              )}
-              <Clapperboard className="h-5 w-5" />
-            </span>
-            <span className="text-lg font-bold tracking-tight text-cinema-text">
-              PhimGộp
-            </span>
-          </Link>
+    <>
+      <header className="sticky top-0 z-[44] border-b border-cinema-border/80 bg-cinema-bg/90 backdrop-blur-xl">
+        <div ref={boxRef}>
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-4 xl:px-6">
+          <div className="flex items-center gap-3 xl:gap-4 shrink-0">
+            <Link href="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0 group">
+              <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-cinema-gold text-cinema-bg font-bold shadow-sm transition-transform group-hover:scale-105">
+                {showChristmas && (
+                  <svg
+                    data-christmas-hat="true"
+                    aria-hidden="true"
+                    viewBox="0 0 32 26"
+                    className="pointer-events-none absolute -left-2 -top-2.5 h-5 w-6 -rotate-12 drop-shadow"
+                  >
+                    <path d="M5 18 C7 6, 17 2, 26 7 C22 10, 21 14, 22 18 Z" fill="#E05A47" />
+                    <circle cx="27" cy="7" r="3" fill="#F8FAFC" />
+                    <rect x="3" y="16" width="21" height="5" rx="2.5" fill="#F8FAFC" />
+                  </svg>
+                )}
+                <Clapperboard className="h-5 w-5" />
+              </span>
+              <span className="text-base sm:text-lg font-bold tracking-tight text-cinema-text">
+                PhimGộp
+              </span>
+            </Link>
 
-          <nav className="hidden lg:flex items-center gap-1">
-            {NAV_ITEMS.map((item) => {
-              const active =
-                item.href === '/'
-                  ? pathname === '/'
-                  : pathname.startsWith(item.href);
-              const Icon = item.icon;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                    active
-                      ? 'bg-cinema-elevated text-cinema-gold'
-                      : 'text-cinema-muted hover:bg-cinema-surface hover:text-cinema-text'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{item.label}</span>
-                  {item.href === '/library' && history.length + favorites.length > 0 && (
-                    <span className="ml-0.5 rounded-full bg-cinema-border px-1.5 py-0.5 text-[11px] font-mono text-cinema-muted">
-                      {history.length + favorites.length}
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
+            <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1">
+              {NAV_ITEMS.map((item) => {
+                const active =
+                  item.href === '/'
+                    ? pathname === '/'
+                    : pathname.startsWith(item.href);
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] xl:text-sm font-medium transition-colors ${
+                      active
+                        ? 'bg-cinema-elevated text-cinema-gold'
+                        : 'text-cinema-muted hover:bg-cinema-surface hover:text-cinema-text'
+                    }`}
+                  >
+                    <Icon className="hidden xl:block h-4 w-4" />
+                    <span>{item.label}</span>
+                    {item.href === '/library' && history.length + favorites.length > 0 && (
+                      <span className="ml-0.5 rounded-full bg-cinema-border px-1.5 py-0.5 text-[11px] font-mono text-cinema-muted">
+                        {history.length + favorites.length}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
 
-        <div ref={boxRef} className="relative flex-1 max-w-md">
-          <form onSubmit={handleSubmit} className="relative flex items-center">
-            <Search className="pointer-events-none absolute left-3 h-4 w-4 text-cinema-muted" />
-            <input
-              ref={inputRef}
-              type="search"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                if (e.target.value.trim().length >= 2) setDropdownOpen(true);
-              }}
-              onFocus={() => {
-                if (quickResults.length > 0) setDropdownOpen(true);
-              }}
-              placeholder="Tìm phim từ nhiều nguồn... (phím /)"
-              aria-label="Tìm kiếm phim đa nguồn"
-              className="w-full rounded-xl border border-cinema-border bg-cinema-surface py-2 pl-9 pr-10 text-sm text-cinema-text placeholder:text-cinema-muted/70 focus:border-cinema-gold focus:outline-none focus:ring-1 focus:ring-cinema-gold"
-            />
-            {isSearching ? (
-              <Loader2 className="absolute right-3 h-4 w-4 animate-spin text-cinema-gold" />
-            ) : query ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  setQuickResults([]);
-                  setDropdownOpen(false);
-                }}
-                aria-label="Xóa từ khóa"
-                className="absolute right-2.5 rounded p-0.5 text-cinema-muted hover:text-cinema-text"
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Desktop Fixed-Width Netflix Search Bar (Zero Layout Shift) */}
+            <div className="relative hidden sm:flex items-center shrink-0">
+              <form
+                data-netflix-search-box="true"
+                onSubmit={handleSubmit}
+                className="relative flex w-44 md:w-56 lg:w-44 xl:w-56 2xl:w-64 shrink-0 items-center"
               >
-                <X className="h-4 w-4" />
-              </button>
-            ) : null}
-          </form>
-
-          {dropdownOpen && query.trim().length >= 2 && (
-            <div className="absolute left-0 right-0 top-full mt-2 overflow-hidden rounded-xl border border-cinema-border bg-cinema-surface shadow-2xl">
-              {quickResults.length === 0 && !isSearching ? (
-                <div className="px-4 py-4 text-sm text-cinema-muted">
-                  Chưa thấy phim khớp. Nhấn Enter để tìm đầy đủ.
-                </div>
-              ) : (
-                <div className="divide-y divide-cinema-border/60">
-                  {quickResults.map((m) => (
-                    <Link
-                      key={m.canonicalKey}
-                      href={`/watch/${encodeURIComponent(m.primarySourceId)}/${encodeURIComponent(
-                        m.primarySlug
-                      )}?title=${encodeURIComponent(m.name)}&origin=${encodeURIComponent(
-                        m.originName
-                      )}`}
-                      onClick={() => setDropdownOpen(false)}
-                      className="flex items-center gap-3 px-3 py-2.5 hover:bg-cinema-elevated transition-colors"
-                    >
-                      <img
-                        src={m.posterUrl || m.thumbUrl}
-                        alt={m.name}
-                        className="h-12 w-9 rounded object-cover bg-cinema-elevated shrink-0"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-cinema-text">
-                          {m.name}
-                        </p>
-                        <p className="truncate text-xs text-cinema-muted">
-                          {m.originName} {m.year ? `(${m.year})` : ''}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-1">
-                          {m.sources.map((s) => (
-                            <span
-                              key={s.sourceId}
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                s.supportsHls
-                                  ? 'bg-cinema-gold/15 text-cinema-gold'
-                                  : 'bg-cinema-elevated text-cinema-muted'
-                              }`}
-                            >
-                              {s.sourceName}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </Link>
-                  ))}
+                <Search className="pointer-events-none absolute left-3 h-4 w-4 text-cinema-muted" />
+                <input
+                  ref={inputRef}
+                  type="search"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setDesktopSearchOpen(true);
+                  }}
+                  onFocus={() => setDesktopSearchOpen(true)}
+                  placeholder="Tìm phim... (phím /)"
+                  aria-label="Tìm kiếm phim đa nguồn"
+                  className="w-full rounded-xl border border-cinema-border bg-black/70 py-2 pl-9 pr-9 text-sm text-cinema-text placeholder:text-cinema-muted/80 focus:border-cinema-gold focus:bg-black/90 focus:outline-none focus:ring-1 focus:ring-cinema-gold transition-colors"
+                />
+                {isSearching ? (
+                  <Loader2 className="absolute right-3 h-4 w-4 animate-spin text-cinema-gold" />
+                ) : query ? (
                   <button
                     type="button"
-                    onClick={handleSubmit}
-                    className="flex w-full items-center justify-center gap-2 bg-cinema-elevated/60 px-3 py-2.5 text-xs font-semibold text-cinema-gold hover:bg-cinema-elevated"
+                    onClick={() => {
+                      setQuery('');
+                      setQuickResults([]);
+                      setSearchStatuses([]);
+                      setSearchSourceFilter('all');
+                      if (isSearchPage) {
+                        skipNextSearchUrlSyncRef.current = true;
+                        router.replace('/search');
+                      }
+                      inputRef.current?.focus();
+                    }}
+                    aria-label="Xóa từ khóa"
+                    className="absolute right-2.5 rounded p-0.5 text-cinema-muted hover:text-cinema-text"
                   >
-                    Xem tất cả kết quả cho &ldquo;{query.trim()}&rdquo;
+                    <X className="h-4 w-4" />
                   </button>
+                ) : null}
+              </form>
+
+              {desktopSearchOpen && query.trim().length < 2 && !isSearchPage && (
+                <div className="absolute right-0 top-full mt-2 w-80 rounded-xl border border-cinema-border bg-[#121318]/95 p-3.5 shadow-2xl backdrop-blur-xl">
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-cinema-muted">
+                    Tìm kiếm phổ biến
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {POPULAR_SEARCH_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => handleSelectChip(chip)}
+                        className="rounded-full border border-cinema-border bg-cinema-surface px-2.5 py-1 text-xs font-medium text-cinema-text hover:border-cinema-gold hover:text-cinema-gold transition-colors"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
-          )}
-        </div>
 
-        <div className="flex items-center gap-2">
-          {canInstallPwa && (
+            {/* Mobile Search Toggle */}
             <button
               type="button"
-              onClick={promptInstallPwa}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-cinema-gold/50 bg-cinema-gold/10 px-3 py-2 text-xs font-bold text-cinema-gold hover:bg-cinema-gold hover:text-cinema-bg transition-colors"
+              onClick={() => {
+                setMobileSearchOpen((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setTimeout(() => mobileInputRef.current?.focus(), 40);
+                  }
+                  return next;
+                });
+              }}
+              aria-label="Mở tìm kiếm"
+              aria-expanded={mobileSearchOpen}
+              className={`flex sm:hidden min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border transition-colors ${
+                mobileSearchOpen
+                  ? 'border-cinema-gold bg-cinema-gold/15 text-cinema-gold'
+                  : 'border-cinema-border bg-cinema-surface text-cinema-text'
+              }`}
             >
-              <Download className="h-3.5 w-3.5" />
-              <span>Cài app</span>
+              {mobileSearchOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => updatePrefs({ christmasTheme: !prefs.christmasTheme })}
-            aria-label="Bật hoặc tắt trang trí Giáng sinh"
-            aria-pressed={showChristmas}
-            title={showChristmas ? 'Tắt trang trí Giáng sinh' : 'Bật trang trí Giáng sinh'}
-            className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-colors ${
-              showChristmas
-                ? 'border-cinema-crimson/50 bg-cinema-crimson/15 text-cinema-gold hover:border-cinema-gold/70'
-                : 'border-cinema-border bg-cinema-surface text-cinema-muted hover:border-cinema-gold/50 hover:text-cinema-text'
-            }`}
-          >
-            <Snowflake className="h-4 w-4" />
-            <span className="hidden md:inline">Noel</span>
-          </button>
+            {canInstallPwa && (
+              <button
+                type="button"
+                onClick={promptInstallPwa}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-cinema-gold/50 bg-cinema-gold/10 px-2.5 sm:px-3 py-2 text-xs font-bold text-cinema-gold hover:bg-cinema-gold hover:text-cinema-bg transition-colors"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Cài app</span>
+              </button>
+            )}
 
-          <button
-            type="button"
-            onClick={() => setSourcesDrawerOpen(true)}
-            className="flex items-center gap-2 rounded-xl border border-cinema-border bg-cinema-surface px-3 py-2 text-sm font-medium text-cinema-text hover:border-cinema-gold/60 hover:bg-cinema-elevated transition-colors"
-          >
-            <Layers className="h-4 w-4 text-cinema-gold" />
-            <span className="hidden sm:inline">Nguồn phim</span>
-            <span className="rounded-md bg-cinema-gold/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-cinema-gold">
-              {enabledCount}/{sources.length}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => updatePrefs({ christmasTheme: !prefs.christmasTheme })}
+              aria-label="Bật hoặc tắt trang trí Giáng sinh"
+              aria-pressed={showChristmas}
+              title={showChristmas ? 'Tắt trang trí Giáng sinh' : 'Bật trang trí Giáng sinh'}
+              className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                showChristmas
+                  ? 'border-cinema-crimson/50 bg-cinema-crimson/15 text-cinema-gold hover:border-cinema-gold/70'
+                  : 'border-cinema-border bg-cinema-surface text-cinema-muted hover:border-cinema-gold/50 hover:text-cinema-text'
+              }`}
+            >
+              <Snowflake className="h-4 w-4" />
+              <span className="hidden xl:inline">Noel</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen((v) => !v)}
-            aria-label="Mở menu điều hướng"
-            className="flex lg:hidden items-center justify-center rounded-xl border border-cinema-border bg-cinema-surface p-2 text-cinema-text"
-          >
-            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
-        </div>
-      </div>
-
-      {mobileMenuOpen && (
-        <nav className="border-t border-cinema-border bg-cinema-surface px-4 py-3 lg:hidden">
-          <div className="grid grid-cols-2 gap-2">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active =
-                item.href === '/'
-                  ? pathname === '/'
-                  : pathname.startsWith(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={`flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium ${
-                    active
-                      ? 'bg-cinema-elevated text-cinema-gold'
-                      : 'text-cinema-muted hover:bg-cinema-elevated/60 hover:text-cinema-text'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
+            <button
+              type="button"
+              onClick={() => setSourcesDrawerOpen(true)}
+              className="flex min-h-[40px] items-center gap-1.5 sm:gap-2 rounded-xl border border-cinema-border bg-cinema-surface px-2.5 sm:px-3 py-2 text-sm font-medium text-cinema-text hover:border-cinema-gold/60 hover:bg-cinema-elevated transition-colors"
+            >
+              <Layers className="h-4 w-4 text-cinema-gold" />
+              <span className="hidden 2xl:inline">Nguồn phim</span>
+              <span className="hidden sm:inline 2xl:hidden">Nguồn</span>
+              <span className="rounded-md bg-cinema-gold/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-cinema-gold">
+                {enabledCount}/{sources.length}
+              </span>
+            </button>
           </div>
-        </nav>
-      )}
+        </div>
+
+        {/* Mobile Expandable Search Drawer (16px anti-zoom) */}
+        {mobileSearchOpen && (
+          <div className="border-t border-cinema-border bg-cinema-bg/95 px-3 py-2.5 sm:hidden">
+            <form onSubmit={handleSubmit} className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-3 h-4 w-4 text-cinema-muted" />
+              <input
+                ref={mobileInputRef}
+                type="search"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  if (e.target.value.trim().length >= 2) setDropdownOpen(true);
+                }}
+                onFocus={() => {
+                  if (quickResults.length > 0) setDropdownOpen(true);
+                }}
+                placeholder="Tìm tên phim, diễn viên..."
+                aria-label="Tìm kiếm phim trên điện thoại"
+                className="w-full rounded-xl border border-cinema-border bg-cinema-surface py-2.5 pl-9 pr-10 text-base text-cinema-text placeholder:text-cinema-muted/70 focus:border-cinema-gold focus:outline-none focus:ring-1 focus:ring-cinema-gold"
+              />
+              {isSearching ? (
+                <Loader2 className="absolute right-3 h-4 w-4 animate-spin text-cinema-gold" />
+              ) : query ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setQuickResults([]);
+                    setDropdownOpen(false);
+                  }}
+                  aria-label="Xóa từ khóa"
+                  className="absolute right-2.5 rounded p-1 text-cinema-muted hover:text-cinema-text"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              ) : null}
+            </form>
+
+            {dropdownOpen && query.trim().length >= 2 && (
+              <div className="mt-2 max-h-[60dvh] overflow-y-auto rounded-xl border border-cinema-border bg-cinema-surface shadow-2xl">
+                {quickResults.length === 0 && !isSearching ? (
+                  <div className="px-4 py-4 text-sm text-cinema-muted">
+                    Chưa thấy phim khớp. Nhấn Enter để tìm đầy đủ.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-cinema-border/60">
+                    {quickResults.slice(0, 6).map((m) => (
+                      <Link
+                        key={`mob-${m.canonicalKey}`}
+                        href={`/watch/${encodeURIComponent(m.primarySourceId)}/${encodeURIComponent(
+                          m.primarySlug
+                        )}?title=${encodeURIComponent(m.name)}&origin=${encodeURIComponent(
+                          m.originName
+                        )}`}
+                        onClick={() => {
+                          setDropdownOpen(false);
+                          setMobileSearchOpen(false);
+                        }}
+                        className="flex items-center gap-3 px-3 py-2.5 active:bg-cinema-elevated"
+                      >
+                        <img
+                          src={m.posterUrl || m.thumbUrl}
+                          alt={m.name}
+                          className="h-12 w-9 rounded object-cover bg-cinema-elevated shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-cinema-text">
+                            {m.name}
+                          </p>
+                          <p className="truncate text-xs text-cinema-muted">
+                            {m.originName} {m.year ? `(${m.year})` : ''}
+                          </p>
+                        </div>
+                      </Link>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={handleSubmit}
+                      className="flex w-full items-center justify-center gap-2 bg-cinema-elevated/60 px-3 py-3 text-xs font-semibold text-cinema-gold"
+                    >
+                      Xem tất cả kết quả cho &ldquo;{query.trim()}&rdquo;
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {showChristmas && (
         <div
@@ -402,6 +557,140 @@ export function Navbar() {
           </div>
         </div>
       )}
-    </header>
+      </header>
+
+      {/* Desktop Netflix Full-Canvas Live Search Overlay (outside backdrop-blur header) */}
+      {isDesktopOverlayOpen && (
+        <div
+          ref={overlayRef}
+          data-netflix-search-overlay="true"
+          className="hidden sm:block fixed inset-x-0 top-16 bottom-0 z-[42] overflow-y-auto bg-[#0B0C10]/[0.97] backdrop-blur-xl"
+        >
+          <div className="mx-auto max-w-7xl space-y-6 px-6 py-7 pb-16">
+            <div
+              data-netflix-related-chips="true"
+              className="flex flex-wrap items-center gap-2 text-xs"
+            >
+              <span className="text-cinema-muted font-medium mr-1">
+                Khám phá các nội dung liên quan đến:
+              </span>
+              {relatedChips.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => handleSelectChip(chip)}
+                  className="rounded-full border border-cinema-border/80 bg-cinema-surface/80 px-3 py-1 text-cinema-text hover:border-cinema-gold hover:text-cinema-gold transition-colors"
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cinema-border/70 pb-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-lg font-bold text-cinema-text">
+                  Kết quả cho &ldquo;{query.trim()}&rdquo;{' '}
+                  <span className="font-mono text-sm font-medium text-cinema-gold">
+                    ({filteredOverlayResults.length})
+                  </span>
+                </h2>
+
+                {searchStatuses.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setSearchSourceFilter('all')}
+                      className={`rounded-lg px-2.5 py-1 font-semibold transition-colors ${
+                        searchSourceFilter === 'all'
+                          ? 'bg-cinema-gold text-cinema-bg'
+                          : 'bg-cinema-surface text-cinema-muted hover:text-cinema-text'
+                      }`}
+                    >
+                      Tất cả
+                    </button>
+                    {searchStatuses.map((st) => (
+                      <button
+                        key={st.sourceId}
+                        type="button"
+                        onClick={() => setSearchSourceFilter(st.sourceId)}
+                        className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                          searchSourceFilter === st.sourceId
+                            ? 'bg-cinema-gold text-cinema-bg font-semibold'
+                            : 'bg-cinema-surface text-cinema-muted hover:text-cinema-text'
+                        }`}
+                      >
+                        {st.sourceName} {st.ok ? `(${st.count})` : '(Lỗi)'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSubmit}
+                  className="rounded-lg border border-cinema-gold/40 bg-cinema-gold/10 px-3 py-1.5 text-xs font-semibold text-cinema-gold hover:bg-cinema-gold/20 transition-colors"
+                >
+                  Mở trang tìm kiếm đầy đủ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDesktopSearchOpen(false)}
+                  aria-label="Đóng kết quả tìm kiếm"
+                  className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-surface px-3 py-1.5 text-xs font-medium text-cinema-muted hover:border-cinema-gold hover:text-cinema-text"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Đóng (Esc)</span>
+                </button>
+              </div>
+            </div>
+
+            {isSearching && quickResults.length === 0 ? (
+              <div className="grid grid-cols-3 gap-3.5 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                {Array.from({ length: 12 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="aspect-[2/3] animate-pulse rounded-xl bg-cinema-surface"
+                  />
+                ))}
+              </div>
+            ) : filteredOverlayResults.length === 0 ? (
+              <div className="rounded-2xl border border-cinema-border bg-cinema-surface/50 p-10 text-center space-y-4">
+                <p className="text-sm text-cinema-muted">
+                  Không tìm thấy phim khớp với &ldquo;{query.trim()}&rdquo;. Thử từ khóa ngắn hơn hoặc chọn gợi ý bên dưới:
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {POPULAR_SEARCH_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => handleSelectChip(chip)}
+                      className="rounded-full border border-cinema-border bg-cinema-bg px-3 py-1.5 text-xs font-medium text-cinema-text hover:border-cinema-gold hover:text-cinema-gold"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div
+                className="grid grid-cols-3 gap-3.5 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+                onClickCapture={(e) => {
+                  const target = e.target as HTMLElement | null;
+                  if (target && !target.closest('button') && target.closest('a')) {
+                    setDesktopSearchOpen(false);
+                  }
+                }}
+              >
+                {filteredOverlayResults.map((movie) => (
+                  <MovieCard key={`desk-${movie.canonicalKey}`} movie={movie} />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   );
 }

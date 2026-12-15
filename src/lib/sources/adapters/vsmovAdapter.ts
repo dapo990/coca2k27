@@ -1,4 +1,5 @@
 import { fetchJsonWithRetry } from '@/lib/http';
+import { normalizeImdbId, parseRatingScore, parseVoteCount } from '@/lib/ratings';
 import type {
   CatalogFilters,
   EpisodeServer,
@@ -21,7 +22,16 @@ interface VsmovListItem {
   episode_current?: string;
   time?: string;
   type?: string;
-  tmdb?: { type?: string };
+  imdb?: {
+    id?: string | null;
+    vote_average?: number | string | null;
+    vote_count?: number | string | null;
+  };
+  tmdb?: {
+    type?: string;
+    vote_average?: number | string | null;
+    vote_count?: number | string | null;
+  };
 }
 
 interface VsmovListResponse {
@@ -55,6 +65,16 @@ interface VsmovDetailResponse {
     category?: { name?: string; slug?: string }[];
     country?: { name?: string; slug?: string }[];
     trailer_url?: string;
+    imdb?: {
+      id?: string | null;
+      vote_average?: number | string | null;
+      vote_count?: number | string | null;
+    };
+    tmdb?: {
+      type?: string | null;
+      vote_average?: number | string | null;
+      vote_count?: number | string | null;
+    };
   };
   episodes?: {
     server_name?: string;
@@ -101,6 +121,10 @@ function mapVsmovItems(source: SourceConfig, rawItems: VsmovListItem[] | undefin
         episodeCurrent: item.episode_current || undefined,
         time: item.time || undefined,
         type: item.type || item.tmdb?.type || undefined,
+        imdbId: normalizeImdbId(item.imdb?.id),
+        imdbScore: parseRatingScore(item.imdb?.vote_average),
+        imdbVotes: parseVoteCount(item.imdb?.vote_count),
+        tmdbScore: parseRatingScore(item.tmdb?.vote_average),
       };
     });
 }
@@ -220,6 +244,10 @@ export async function fetchVsmovDetail(
           .map((c) => ({ name: String(c.name), slug: String(c.slug) }))
       : [],
     trailerUrl: m.trailer_url || undefined,
+    imdbId: normalizeImdbId(m.imdb?.id),
+    imdbScore: parseRatingScore(m.imdb?.vote_average),
+    imdbVotes: parseVoteCount(m.imdb?.vote_count),
+    tmdbScore: parseRatingScore(m.tmdb?.vote_average),
   };
 
   const servers: EpisodeServer[] = Array.isArray(data.episodes)

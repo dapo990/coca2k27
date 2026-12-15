@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Bookmark, Check, Film, Layers, Loader2, Play, X } from 'lucide-react';
+import { ImdbBadge } from './ImdbBadge';
 import { buildWatchHref } from './MovieCard';
 import { PlaylistMenu } from './PlaylistMenu';
 import { useStore } from './StoreProvider';
@@ -79,14 +80,14 @@ export function QuickViewModal() {
   return (
     <div
       onClick={closeQuickView}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label={`Xem nhanh ${quickViewMovie.name}`}
-        className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-cinema-border bg-cinema-surface shadow-2xl"
+        className="pb-safe relative w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-cinema-border bg-cinema-surface shadow-2xl"
       >
         <div className="relative h-48 sm:h-56 w-full overflow-hidden bg-cinema-elevated">
           {backdrop && (
@@ -123,7 +124,15 @@ export function QuickViewModal() {
               <p className="text-xs text-cinema-muted">
                 {detail?.movie.originName || quickViewMovie.originName}
               </p>
-              <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+                <ImdbBadge
+                  imdbId={detail?.movie.imdbId ?? quickViewMovie.imdbId}
+                  imdbScore={detail?.movie.imdbScore ?? quickViewMovie.imdbScore}
+                  imdbVotes={detail?.movie.imdbVotes ?? quickViewMovie.imdbVotes}
+                  tmdbScore={detail?.movie.tmdbScore ?? quickViewMovie.tmdbScore}
+                  size="md"
+                  asLink
+                />
                 {(detail?.movie.quality || quickViewMovie.quality) && (
                   <span className="rounded bg-cinema-gold px-2 py-0.5 font-mono font-bold text-cinema-bg">
                     {detail?.movie.quality || quickViewMovie.quality}

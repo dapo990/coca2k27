@@ -46,6 +46,10 @@ export interface MovieSummary {
   episodeCurrent?: string;
   time?: string;
   type?: string;
+  imdbId?: string;
+  imdbScore?: number;
+  imdbVotes?: number;
+  tmdbScore?: number;
 }
 
 export interface UnifiedMovie {
@@ -62,6 +66,10 @@ export interface UnifiedMovie {
   episodeCurrent?: string;
   time?: string;
   type?: string;
+  imdbId?: string;
+  imdbScore?: number;
+  imdbVotes?: number;
+  tmdbScore?: number;
   sources: MovieSourceRef[];
 }
 
@@ -107,6 +115,10 @@ export interface MovieMetadata {
   categories: { name: string; slug: string }[];
   countries: { name: string; slug: string }[];
   trailerUrl?: string;
+  imdbId?: string;
+  imdbScore?: number;
+  imdbVotes?: number;
+  tmdbScore?: number;
 }
 
 export interface UnifiedMovieDetail {

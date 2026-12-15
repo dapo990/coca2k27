@@ -7,6 +7,7 @@ import { SourcesDrawer } from '@/components/SourcesDrawer';
 import { QuickViewModal } from '@/components/QuickViewModal';
 import { PwaRegister } from '@/components/PwaRegister';
 import { ChristmasDecor } from '@/components/ChristmasDecor';
+import { MobileBottomNav } from '@/components/MobileBottomNav';
 
 const beVietnam = Be_Vietnam_Pro({
   subsets: ['latin', 'vietnamese'],
@@ -24,6 +25,8 @@ export const viewport: Viewport = {
   themeColor: '#0D0E12',
   width: 'device-width',
   initialScale: 1,
+  maximumScale: 5,
+  viewportFit: 'cover',
 };
 
 export const metadata: Metadata = {
@@ -66,7 +69,8 @@ export default function RootLayout({
           <PwaRegister />
           <ChristmasDecor />
           <Navbar />
-          <main className="min-h-[calc(100vh-4rem)]">{children}</main>
+          <main className="min-h-[calc(100vh-4rem)] pb-20 lg:pb-0">{children}</main>
+          <MobileBottomNav />
           <SourcesDrawer />
           <QuickViewModal />
         </StoreProvider>

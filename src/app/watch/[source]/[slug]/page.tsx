@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { BatchDownloadPanel } from '@/components/BatchDownloadPanel';
 import { DownloadButton } from '@/components/DownloadButton';
+import { ImdbBadge } from '@/components/ImdbBadge';
 import { PlaylistMenu } from '@/components/PlaylistMenu';
 import { useStore } from '@/components/StoreProvider';
 import { VideoPlayer } from '@/components/VideoPlayer';
@@ -395,15 +396,23 @@ export default function WatchPage({
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 pb-16">
+    <div className="mx-auto max-w-7xl space-y-5 sm:space-y-6 px-3 py-4 sm:px-6 sm:py-6 pb-16">
       <div className="relative z-20 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs text-cinema-muted">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-cinema-muted">
             <Link href="/" className="hover:text-cinema-gold">
               Trang chủ
             </Link>
             <span>/</span>
             <span className="truncate text-cinema-text">{detail.movie.name}</span>
+            <ImdbBadge
+              imdbId={detail.movie.imdbId}
+              imdbScore={detail.movie.imdbScore}
+              imdbVotes={detail.movie.imdbVotes}
+              tmdbScore={detail.movie.tmdbScore}
+              size="md"
+              asLink
+            />
           </div>
           <h1 className="mt-1 text-xl font-bold text-cinema-text sm:text-2xl">
             {detail.movie.name}
@@ -632,7 +641,7 @@ export default function WatchPage({
                     value={epFilter}
                     onChange={(e) => setEpFilter(e.target.value)}
                     placeholder="Tìm số tập..."
-                    className="w-full rounded-xl border border-cinema-border bg-cinema-bg py-1.5 pl-8 pr-3 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+                    className="w-full rounded-xl border border-cinema-border bg-cinema-bg py-1.5 pl-8 pr-3 text-base sm:text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
                   />
                 </div>
               )}
@@ -681,7 +690,15 @@ export default function WatchPage({
             <p className="text-sm text-cinema-muted">{detail.movie.originName}</p>
           </div>
 
-          <div className="flex flex-wrap gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <ImdbBadge
+              imdbId={detail.movie.imdbId}
+              imdbScore={detail.movie.imdbScore}
+              imdbVotes={detail.movie.imdbVotes}
+              tmdbScore={detail.movie.tmdbScore}
+              size="md"
+              asLink
+            />
             {detail.movie.year && (
               <span className="rounded-md bg-cinema-elevated px-2.5 py-1 font-mono text-cinema-text">
                 {detail.movie.year}

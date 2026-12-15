@@ -15,6 +15,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { ImdbBadge } from './ImdbBadge';
 import { buildWatchHref } from './MovieCard';
 import { useStore } from './StoreProvider';
 import { TrailerModal } from './TrailerModal';
@@ -28,7 +29,13 @@ import type { UnifiedMovie, UnifiedMovieDetail } from '@/lib/types';
 const HERO_IDLE_MS = 6000;
 const HERO_TRAILER_ROTATE_MS = 45_000;
 
-export function HeroBanner({ movies }: { movies: UnifiedMovie[] }) {
+export function HeroBanner({
+  movies,
+  paused = false,
+}: {
+  movies: UnifiedMovie[];
+  paused?: boolean;
+}) {
   const featured = useMemo(() => movies.slice(0, 8), [movies]);
   const [activeIdx, setActiveIdx] = useState(0);
   const [hovered, setHovered] = useState(false);
@@ -123,7 +130,9 @@ export function HeroBanner({ movies }: { movies: UnifiedMovie[] }) {
     return out;
   }, [featured, detailCache]);
 
-  const blockedByOverlay = Boolean(trailerEmbed || quickViewMovie || isSourcesDrawerOpen);
+  const blockedByOverlay = Boolean(
+    paused || trailerEmbed || quickViewMovie || isSourcesDrawerOpen
+  );
 
   // Stop background trailer if disabled or modal/drawer opened
   useEffect(() => {
@@ -292,7 +301,7 @@ export function HeroBanner({ movies }: { movies: UnifiedMovie[] }) {
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-cinema-bg via-cinema-bg/85 to-cinema-bg/20" />
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-cinema-bg via-cinema-bg/35 to-cinema-bg/40" />
 
-      <div className="relative mx-auto min-h-[460px] sm:min-h-[560px] max-w-7xl px-4 py-10 sm:px-6 flex flex-col justify-between gap-6">
+      <div className="relative mx-auto min-h-[380px] sm:min-h-[540px] max-w-7xl px-4 py-6 sm:px-6 sm:py-10 flex flex-col justify-between gap-5 sm:gap-6">
         {/* Top-right Netflix-style idle trailer controls */}
         <div
           className={`flex flex-wrap items-center gap-2 ${
@@ -375,6 +384,14 @@ export function HeroBanner({ movies }: { movies: UnifiedMovie[] }) {
         <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-2xl space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+              <ImdbBadge
+                imdbId={detail?.movie.imdbId ?? current.imdbId}
+                imdbScore={detail?.movie.imdbScore ?? current.imdbScore}
+                imdbVotes={detail?.movie.imdbVotes ?? current.imdbVotes}
+                tmdbScore={detail?.movie.tmdbScore ?? current.tmdbScore}
+                size="md"
+                asLink
+              />
               {current.quality && (
                 <span className="rounded-md bg-cinema-gold px-2 py-0.5 font-mono font-bold text-cinema-bg">
                   {current.quality}
@@ -397,7 +414,7 @@ export function HeroBanner({ movies }: { movies: UnifiedMovie[] }) {
             </div>
 
             <div>
-              <h1 className="text-3xl font-bold tracking-tight text-cinema-text sm:text-5xl leading-tight">
+              <h1 className="text-2xl font-bold tracking-tight text-cinema-text sm:text-5xl leading-tight">
                 {current.name}
               </h1>
               <p className="mt-1.5 text-sm text-cinema-muted sm:text-base">
@@ -422,7 +439,7 @@ export function HeroBanner({ movies }: { movies: UnifiedMovie[] }) {
             )}
 
             {synopsis && (
-              <p className="line-clamp-3 max-w-xl text-sm leading-relaxed text-cinema-text/85">
+              <p className="line-clamp-2 sm:line-clamp-3 max-w-xl text-xs sm:text-sm leading-relaxed text-cinema-text/85">
                 {synopsis}
               </p>
             )}
@@ -489,7 +506,7 @@ export function HeroBanner({ movies }: { movies: UnifiedMovie[] }) {
           </div>
 
           {featured.length > 1 && (
-            <div className="flex items-center gap-2 self-start lg:self-end flex-wrap">
+            <div className="no-scrollbar flex max-w-full items-center gap-2 overflow-x-auto pb-1 self-start lg:self-end flex-nowrap sm:flex-wrap">
               {featured.map((item, idx) => (
                 <button
                   key={item.canonicalKey}
@@ -499,7 +516,7 @@ export function HeroBanner({ movies }: { movies: UnifiedMovie[] }) {
                     setActiveIdx(idx);
                   }}
                   aria-label={`Chọn phim ${item.name}`}
-                  className={`group relative overflow-hidden rounded-xl border-2 transition-all ${
+                  className={`group relative shrink-0 overflow-hidden rounded-xl border-2 transition-all ${
                     idx === activeIdx
                       ? 'border-cinema-gold scale-105 shadow-lg shadow-cinema-gold/20'
                       : 'border-white/15 opacity-60 hover:opacity-100'

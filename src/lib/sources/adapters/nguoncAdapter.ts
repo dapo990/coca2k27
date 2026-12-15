@@ -1,4 +1,5 @@
 import { fetchJsonWithRetry } from '@/lib/http';
+import { normalizeImdbId, parseRatingScore, parseVoteCount } from '@/lib/ratings';
 import type {
   CatalogFilters,
   EpisodeServer,
@@ -22,6 +23,17 @@ interface NguonCListItem {
   language?: string;
   current_episode?: string;
   time?: string;
+  imdb?: {
+    id?: string | null;
+    url?: string | null;
+    vote_average?: number | string | null;
+    vote_count?: number | string | null;
+  };
+  tmdb?: {
+    id?: number | string | null;
+    vote_average?: number | string | null;
+    vote_count?: number | string | null;
+  };
 }
 
 interface NguonCListResponse {
@@ -57,6 +69,17 @@ interface NguonCDetailResponse {
     thumb_url_webp?: string;
     poster_url?: string;
     poster_url_webp?: string;
+    imdb?: {
+      id?: string | null;
+      url?: string | null;
+      vote_average?: number | string | null;
+      vote_count?: number | string | null;
+    };
+    tmdb?: {
+      id?: number | string | null;
+      vote_average?: number | string | null;
+      vote_count?: number | string | null;
+    };
     category?: Record<string, NguonCCategoryGroup>;
     episodes?: {
       server_name?: string;
@@ -101,6 +124,10 @@ function mapNguonCItems(source: SourceConfig, rawItems: NguonCListItem[] | undef
         lang: item.language || undefined,
         episodeCurrent: item.current_episode || undefined,
         time: item.time || undefined,
+        imdbId: normalizeImdbId(item.imdb?.id || item.imdb?.url),
+        imdbScore: parseRatingScore(item.imdb?.vote_average),
+        imdbVotes: parseVoteCount(item.imdb?.vote_count),
+        tmdbScore: parseRatingScore(item.tmdb?.vote_average),
       };
     });
 }
@@ -242,6 +269,10 @@ export async function fetchNguonCDetail(
       : [],
     categories,
     countries,
+    imdbId: normalizeImdbId(m.imdb?.id || m.imdb?.url),
+    imdbScore: parseRatingScore(m.imdb?.vote_average),
+    imdbVotes: parseVoteCount(m.imdb?.vote_count),
+    tmdbScore: parseRatingScore(m.tmdb?.vote_average),
   };
 
   const servers: EpisodeServer[] = Array.isArray(m.episodes)

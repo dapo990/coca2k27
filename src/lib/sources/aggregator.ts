@@ -78,6 +78,10 @@ export function mergeUnifiedMovies(
           episodeCurrent: item.episodeCurrent,
           time: item.time,
           type: item.type,
+          imdbId: item.imdbId,
+          imdbScore: item.imdbScore,
+          imdbVotes: item.imdbVotes,
+          tmdbScore: item.tmdbScore,
           sources: [
             {
               sourceId: source.id,
@@ -123,6 +127,14 @@ export function mergeUnifiedMovies(
 
       if (existingKey && map.has(existingKey)) {
         const existing = map.get(existingKey)!;
+        if (!existing.imdbId && item.imdbId) existing.imdbId = item.imdbId;
+        if (!existing.imdbScore && item.imdbScore) {
+          existing.imdbScore = item.imdbScore;
+          if (!existing.imdbVotes && item.imdbVotes) existing.imdbVotes = item.imdbVotes;
+        } else if (!existing.imdbVotes && item.imdbVotes) {
+          existing.imdbVotes = item.imdbVotes;
+        }
+        if (!existing.tmdbScore && item.tmdbScore) existing.tmdbScore = item.tmdbScore;
         if (!existing.sources.some((s) => s.sourceId === source.id)) {
           existing.sources.push(sourceRef);
           if (!existing.posterUrl && item.posterUrl) existing.posterUrl = item.posterUrl;
@@ -153,6 +165,10 @@ export function mergeUnifiedMovies(
           episodeCurrent: item.episodeCurrent,
           time: item.time,
           type: item.type,
+          imdbId: item.imdbId,
+          imdbScore: item.imdbScore,
+          imdbVotes: item.imdbVotes,
+          tmdbScore: item.tmdbScore,
           sources: [sourceRef],
         });
         keyAliases.set(primaryKey, primaryKey);
@@ -452,6 +468,7 @@ export async function fetchUnifiedDetail(
   const targetYear = primaryResult?.movie.year || hints?.year;
 
   // 2. Concurrently match remaining enabled sources
+  const secondaryMetaList: MovieMetadata[] = [];
   const otherSources = active.filter((s) => s.id !== primarySource.id);
   const otherSettled = await Promise.allSettled(
     otherSources.map(async (src): Promise<SourceDetailMatch | null> => {
@@ -470,6 +487,7 @@ export async function fetchUnifiedDetail(
             dName === tName ||
             (dOrigin && tOrigin && dOrigin === tOrigin)
           ) {
+            secondaryMetaList.push(direct.movie);
             return {
               sourceId: src.id,
               sourceName: src.name,
@@ -500,6 +518,7 @@ export async function fetchUnifiedDetail(
         const matchedDetail = await fetchDetailFromAdapter(src, best.slug);
         if (!matchedDetail || matchedDetail.servers.length === 0) return null;
 
+        secondaryMetaList.push(matchedDetail.movie);
         return {
           sourceId: src.id,
           sourceName: src.name,
@@ -540,18 +559,36 @@ export async function fetchUnifiedDetail(
   const priorityMap = new Map(active.map((s) => [s.id, s.priority]));
   matches.sort((a, b) => (priorityMap.get(a.sourceId) ?? 99) - (priorityMap.get(b.sourceId) ?? 99));
 
-  const fallbackMeta: MovieMetadata = primaryResult?.movie || {
-    name: targetName || primarySlug,
-    originName: targetOrigin || targetName || primarySlug,
-    slug: primarySlug,
-    content: '',
-    posterUrl: '',
-    thumbUrl: '',
-    actors: [],
-    directors: [],
-    categories: [],
-    countries: [],
+  const fallbackMeta: MovieMetadata = {
+    ...(primaryResult?.movie || {
+      name: targetName || primarySlug,
+      originName: targetOrigin || targetName || primarySlug,
+      slug: primarySlug,
+      content: '',
+      posterUrl: '',
+      thumbUrl: '',
+      actors: [],
+      directors: [],
+      categories: [],
+      countries: [],
+    }),
   };
+
+  for (const secMeta of secondaryMetaList) {
+    if (!fallbackMeta.imdbId && secMeta.imdbId) fallbackMeta.imdbId = secMeta.imdbId;
+    if (!fallbackMeta.imdbScore && secMeta.imdbScore) {
+      fallbackMeta.imdbScore = secMeta.imdbScore;
+      if (!fallbackMeta.imdbVotes && secMeta.imdbVotes) {
+        fallbackMeta.imdbVotes = secMeta.imdbVotes;
+      }
+    }
+    if (!fallbackMeta.tmdbScore && secMeta.tmdbScore) {
+      fallbackMeta.tmdbScore = secMeta.tmdbScore;
+    }
+    if (!fallbackMeta.trailerUrl && secMeta.trailerUrl) {
+      fallbackMeta.trailerUrl = secMeta.trailerUrl;
+    }
+  }
 
   const detail: UnifiedMovieDetail = {
     movie: fallbackMeta,
