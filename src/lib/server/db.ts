@@ -1,9 +1,36 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_SOURCES } from '@/lib/sources/defaults';
-import type { SourceConfig, StorageBackendMode } from '@/lib/types';
+import type {
+  HomeRowSortMode,
+  SiteSettings,
+  SourceConfig,
+  StorageBackendMode,
+} from '@/lib/types';
 
 const GLOBAL_SOURCES_KEY = 'phimgop:global:sources';
+const GLOBAL_SETTINGS_KEY = 'phimgop:global:settings';
+
+export const DEFAULT_SITE_SETTINGS: SiteSettings = {
+  homeRowSort: 'random',
+};
+
+const VALID_HOME_SORTS = new Set<HomeRowSortMode>([
+  'random',
+  'imdb',
+  'year',
+  'name',
+]);
+
+export function sanitizeSiteSettings(raw: unknown): SiteSettings {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const mode =
+    typeof obj.homeRowSort === 'string' &&
+    VALID_HOME_SORTS.has(obj.homeRowSort as HomeRowSortMode)
+      ? (obj.homeRowSort as HomeRowSortMode)
+      : DEFAULT_SITE_SETTINGS.homeRowSort;
+  return { homeRowSort: mode };
+}
 
 function getRedisCreds(): { url: string; token: string } | null {
   const kvUrl = process.env.KV_REST_API_URL?.trim();
@@ -119,6 +146,24 @@ export async function kvSetJson<T>(key: string, value: T): Promise<void> {
   await run;
 }
 
+export async function kvDelete(key: string): Promise<void> {
+  const creds = getRedisCreds();
+  if (creds) {
+    await redisCommand(['DEL', key]);
+    return;
+  }
+
+  const run = writeQueue.then(async () => {
+    const db = await readLocalDb();
+    if (key in db) {
+      delete db[key];
+      await writeLocalDb(db);
+    }
+  });
+  writeQueue = run.catch(() => {});
+  await run;
+}
+
 export async function getGlobalSources(): Promise<SourceConfig[]> {
   try {
     const saved = await kvGetJson<SourceConfig[]>(GLOBAL_SOURCES_KEY);
@@ -137,4 +182,20 @@ export async function saveGlobalSources(sources: SourceConfig[]): Promise<Source
     .map((s, idx) => ({ ...s, priority: idx + 1 }));
   await kvSetJson(GLOBAL_SOURCES_KEY, normalized);
   return normalized;
+}
+
+export async function getSiteSettings(): Promise<SiteSettings> {
+  try {
+    const saved = await kvGetJson<unknown>(GLOBAL_SETTINGS_KEY);
+    if (saved) return sanitizeSiteSettings(saved);
+  } catch {
+    // Fallback cleanly to defaults
+  }
+  return { ...DEFAULT_SITE_SETTINGS };
+}
+
+export async function saveSiteSettings(input: unknown): Promise<SiteSettings> {
+  const clean = sanitizeSiteSettings(input);
+  await kvSetJson(GLOBAL_SETTINGS_KEY, clean);
+  return clean;
 }

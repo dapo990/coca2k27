@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Bookmark, Check, Film, Layers, Loader2, Play, X } from 'lucide-react';
+import { Bookmark, Check, Film, Layers, Loader2, Lock, Play, X } from 'lucide-react';
 import { ImdbBadge } from './ImdbBadge';
 import { buildWatchHref } from './MovieCard';
 import { PlaylistMenu } from './PlaylistMenu';
@@ -15,6 +15,8 @@ export function QuickViewModal() {
   const {
     quickViewMovie,
     closeQuickView,
+    user,
+    setAuthModalOpen,
     isAdmin,
     sources,
     isFavorite,
@@ -53,6 +55,7 @@ export function QuickViewModal() {
         title: quickViewMovie.name,
         originName: quickViewMovie.originName,
         year: quickViewMovie.year,
+        previewOnly: !user,
       }),
     })
       .then((res) => (res.ok ? (res.json() as Promise<UnifiedMovieDetail>) : null))
@@ -68,7 +71,7 @@ export function QuickViewModal() {
       cancelled = true;
       window.removeEventListener('keydown', onKey);
     };
-  }, [quickViewMovie, sources, closeQuickView, trailerEmbed]);
+  }, [quickViewMovie, sources, user, closeQuickView, trailerEmbed]);
 
   if (!quickViewMovie) return null;
 
@@ -159,14 +162,28 @@ export function QuickViewModal() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href={watchHref}
-              onClick={closeQuickView}
-              className="inline-flex items-center gap-2 rounded-xl bg-cinema-gold px-5 py-2.5 text-xs font-bold text-cinema-bg hover:bg-cinema-goldHover"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              <span>Xem ngay</span>
-            </Link>
+            {user ? (
+              <Link
+                href={watchHref}
+                onClick={closeQuickView}
+                className="inline-flex items-center gap-2 rounded-xl bg-cinema-gold px-5 py-2.5 text-xs font-bold text-cinema-bg hover:bg-cinema-goldHover"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Xem ngay</span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  closeQuickView();
+                  setAuthModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-cinema-gold px-5 py-2.5 text-xs font-bold text-cinema-bg hover:bg-cinema-goldHover"
+              >
+                <Lock className="h-4 w-4" />
+                <span>Đăng nhập để xem</span>
+              </button>
+            )}
 
             {youtubeEmbed && (
               <button

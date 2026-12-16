@@ -288,9 +288,9 @@ function BrowseContent({ category }: { category: string }) {
           </select>
         </div>
 
-        {/* Quick genre chips */}
+        {/* Quick genre chips (all 20 genres) */}
         <div className="flex flex-wrap gap-1.5 pt-1">
-          {MOVIE_GENRES.slice(0, 10).map((g) => {
+          {MOVIE_GENRES.map((g) => {
             const active = genre === g.slug;
             return (
               <button

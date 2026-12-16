@@ -210,6 +210,8 @@ export type ShowSkipConfigMap = Record<string, ShowSkipRule>;
 
 export type UserRole = 'admin' | 'user';
 
+export type UserAccountStatus = 'pending' | 'approved';
+
 export type StorageBackendMode = 'redis' | 'file' | 'ephemeral';
 
 export interface PublicUser {
@@ -217,7 +219,18 @@ export interface PublicUser {
   username: string;
   displayName: string;
   role: UserRole;
+  status?: UserAccountStatus;
   createdAt: number;
+}
+
+export interface AdminUserListItem extends PublicUser {
+  status: UserAccountStatus;
+}
+
+export type HomeRowSortMode = 'random' | 'imdb' | 'year' | 'name';
+
+export interface SiteSettings {
+  homeRowSort: HomeRowSortMode;
 }
 
 export interface UserCloudData {

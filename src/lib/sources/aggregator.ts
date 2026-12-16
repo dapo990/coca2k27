@@ -127,6 +127,11 @@ export function mergeUnifiedMovies(
 
       if (existingKey && map.has(existingKey)) {
         const existing = map.get(existingKey)!;
+        if (!existing.type && item.type) existing.type = item.type;
+        if (!existing.episodeCurrent && item.episodeCurrent) {
+          existing.episodeCurrent = item.episodeCurrent;
+        }
+        if (!existing.time && item.time) existing.time = item.time;
         if (!existing.imdbId && item.imdbId) existing.imdbId = item.imdbId;
         if (!existing.imdbScore && item.imdbScore) {
           existing.imdbScore = item.imdbScore;

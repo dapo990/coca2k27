@@ -4,11 +4,9 @@ import {
   determineNewUserRole,
   getUserIndex,
   hashPassword,
-  isReservedAdminUsername,
+  isReservedAdminUsernameAsync,
   sanitizeUserCloudData,
   saveUserIndex,
-  setSessionCookie,
-  toPublicUser,
   userDataKey,
   userKey,
   validateRegistrationUsername,
@@ -40,7 +38,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (isReservedAdminUsername(username)) {
+    if (await isReservedAdminUsernameAsync(username)) {
       return NextResponse.json(
         { error: 'Tên đăng nhập này đã tồn tại' },
         { status: 409 }
@@ -62,6 +60,7 @@ export async function POST(request: NextRequest) {
       username,
       displayName: displayName.slice(0, 40),
       role,
+      status: 'pending',
       passwordHash: hashPassword(password),
       createdAt: Date.now(),
     };
@@ -72,14 +71,16 @@ export async function POST(request: NextRequest) {
     const initialCloudData = sanitizeUserCloudData(body.initialData);
     await kvSetJson(userDataKey(record.id), initialCloudData);
 
-    const publicUser = toPublicUser(record);
-    const res = NextResponse.json({
-      user: publicUser,
-      data: initialCloudData,
-      storageMode: getStorageMode(),
-    });
-    setSessionCookie(res, publicUser, request);
-    return res;
+    return NextResponse.json(
+      {
+        pendingApproval: true,
+        user: null,
+        message:
+          'Đăng ký thành công! Tài khoản đang chờ Admin xác nhận trước khi có thể đăng nhập và xem phim.',
+        storageMode: getStorageMode(),
+      },
+      { status: 201 }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Lỗi tạo tài khoản' },

@@ -1,0 +1,834 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Check,
+  Clock,
+  Edit3,
+  Loader2,
+  Shield,
+  SlidersHorizontal,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { useStore } from './StoreProvider';
+import type { AdminUserListItem, HomeRowSortMode, PublicUser } from '@/lib/types';
+
+const HOME_SORT_OPTIONS: {
+  value: HomeRowSortMode;
+  label: string;
+  desc: string;
+}[] = [
+  {
+    value: 'random',
+    label: 'Ngẫu nhiên (Mặc định)',
+    desc: 'Mỗi lần vào hoặc bấm Đổi phim ngẫu nhiên sẽ trộn mới thứ tự các hàng phim.',
+  },
+  {
+    value: 'imdb',
+    label: 'Điểm IMDb cao nhất',
+    desc: 'Xếp phim điểm IMDb / TMDB cao nhất lên đầu mỗi hàng phim.',
+  },
+  {
+    value: 'year',
+    label: 'Năm phát hành mới nhất',
+    desc: 'Ưu tiên phim năm sản xuất mới nhất đứng trước trong từng hàng.',
+  },
+  {
+    value: 'name',
+    label: 'Tên phim (A → Z)',
+    desc: 'Sắp xếp thứ tự bảng chữ cái tiếng Việt từ A đến Z.',
+  },
+];
+
+export function AdminUsersDrawer() {
+  const {
+    user,
+    setCurrentUser,
+    isAdmin,
+    isUsersDrawerOpen,
+    setUsersDrawerOpen,
+    refreshPendingUsersCount,
+    siteSettings,
+    updateSiteSettings,
+  } = useStore();
+
+  const [tab, setTab] = useState<'users' | 'settings' | 'admin'>('users');
+  const [filter, setFilter] = useState<'all' | 'pending' | 'approved'>('all');
+  const [users, setUsers] = useState<AdminUserListItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [createUsername, setCreateUsername] = useState('');
+  const [createDisplayName, setCreateDisplayName] = useState('');
+  const [createPassword, setCreatePassword] = useState('');
+
+  const [editingUsername, setEditingUsername] = useState<string | null>(null);
+  const [editNewUsername, setEditNewUsername] = useState('');
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+
+  const [adminUsername, setAdminUsername] = useState('');
+  const [adminDisplayName, setAdminDisplayName] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+
+  const loadUsers = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/admin/users', { cache: 'no-store' });
+      const json = (await res.json().catch(() => ({}))) as {
+        users?: AdminUserListItem[];
+        adminProfile?: { username: string; displayName: string };
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error || 'Không tải được danh sách tài khoản');
+      }
+      setUsers(json.users || []);
+      if (json.adminProfile) {
+        setAdminUsername(json.adminProfile.username);
+        setAdminDisplayName(json.adminProfile.displayName);
+      }
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi tải danh sách tài khoản',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isUsersDrawerOpen || !isAdmin) return;
+    setNotice(null);
+    setAdminUsername(user?.username || '');
+    setAdminDisplayName(user?.displayName || '');
+    setAdminPassword('');
+    loadUsers();
+  }, [isUsersDrawerOpen, isAdmin, loadUsers, user?.displayName, user?.username]);
+
+  if (!isUsersDrawerOpen || !isAdmin) return null;
+
+  const pendingCount = users.filter((u) => u.status === 'pending').length;
+  const visibleUsers = users.filter((u) =>
+    filter === 'all' ? true : u.status === filter
+  );
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    if (/[A-Z]/.test(createUsername.trim())) {
+      setNotice({
+        type: 'err',
+        text: 'Tên đăng nhập không được chứa chữ in hoa (chỉ dùng a-z, số, . _ -)',
+      });
+      return;
+    }
+    setBusyKey('create');
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: createUsername,
+          displayName: createDisplayName,
+          password: createPassword,
+          status: 'approved',
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || 'Không tạo được tài khoản');
+      }
+      setCreateUsername('');
+      setCreateDisplayName('');
+      setCreatePassword('');
+      setShowCreateForm(false);
+      setNotice({ type: 'ok', text: 'Đã tạo tài khoản thường (đã duyệt sẵn).' });
+      await loadUsers();
+      await refreshPendingUsersCount();
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi tạo tài khoản',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleToggleStatus = async (item: AdminUserListItem) => {
+    const nextStatus = item.status === 'pending' ? 'approved' : 'pending';
+    setNotice(null);
+    setBusyKey(`status:${item.username}`);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetUsername: item.username,
+          status: nextStatus,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || 'Không cập nhật được trạng thái');
+      }
+      setNotice({
+        type: 'ok',
+        text:
+          nextStatus === 'approved'
+            ? `Đã xác nhận tài khoản @${item.username}.`
+            : `Đã chuyển @${item.username} về chờ duyệt.`,
+      });
+      await loadUsers();
+      await refreshPendingUsersCount();
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi cập nhật trạng thái',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const startEditUser = (item: AdminUserListItem) => {
+    setEditingUsername(item.username);
+    setEditNewUsername(item.username);
+    setEditDisplayName(item.displayName);
+    setEditPassword('');
+    setNotice(null);
+  };
+
+  const handleSaveUserEdit = async (targetUsername: string) => {
+    setNotice(null);
+    if (/[A-Z]/.test(editNewUsername.trim())) {
+      setNotice({
+        type: 'err',
+        text: 'Tên đăng nhập mới không được chứa chữ in hoa',
+      });
+      return;
+    }
+    setBusyKey(`edit:${targetUsername}`);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetUsername,
+          newUsername: editNewUsername,
+          displayName: editDisplayName,
+          password: editPassword || undefined,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || 'Không lưu được chỉnh sửa');
+      }
+      setEditingUsername(null);
+      setEditPassword('');
+      setNotice({ type: 'ok', text: `Đã cập nhật tài khoản @${editNewUsername.trim()}.` });
+      await loadUsers();
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi cập nhật tài khoản',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeleteUser = async (username: string) => {
+    setNotice(null);
+    setBusyKey(`del:${username}`);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || 'Không xóa được tài khoản');
+      }
+      setNotice({ type: 'ok', text: `Đã xóa tài khoản @${username}.` });
+      await loadUsers();
+      await refreshPendingUsersCount();
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi xóa tài khoản',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveAdminProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    if (/[A-Z]/.test(adminUsername.trim())) {
+      setNotice({
+        type: 'err',
+        text: 'Tên đăng nhập Admin không được chứa chữ in hoa',
+      });
+      return;
+    }
+    setBusyKey('admin-profile');
+    try {
+      const res = await fetch('/api/admin/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: adminUsername,
+          displayName: adminDisplayName,
+          password: adminPassword || undefined,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        user?: PublicUser;
+        error?: string;
+      };
+      if (!res.ok || !json.user) {
+        throw new Error(json.error || 'Không cập nhật được hồ sơ Admin');
+      }
+      setCurrentUser(json.user);
+      setAdminUsername(json.user.username);
+      setAdminDisplayName(json.user.displayName);
+      setAdminPassword('');
+      setNotice({ type: 'ok', text: 'Đã cập nhật thông tin tài khoản Admin.' });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi cập nhật hồ sơ Admin',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSelectHomeSort = async (mode: HomeRowSortMode) => {
+    setNotice(null);
+    setBusyKey(`sort:${mode}`);
+    try {
+      await updateSiteSettings({ homeRowSort: mode });
+      setNotice({
+        type: 'ok',
+        text: 'Đã áp dụng kiểu sắp xếp cho toàn bộ các hàng phim trên trang chủ.',
+      });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi lưu cài đặt trang chủ',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  return (
+    <div
+      onClick={() => setUsersDrawerOpen(false)}
+      className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm"
+    >
+      <aside
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quản lý tài khoản và cài đặt Admin"
+        data-admin-users-drawer="true"
+        className="flex h-full w-full max-w-xl flex-col border-l border-cinema-border bg-cinema-surface shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-cinema-border px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <Users className="h-5 w-5 text-cinema-gold" />
+            <div>
+              <h2 className="text-lg font-bold text-cinema-text">Quản lý &amp; Cài đặt Admin</h2>
+              <p className="text-xs text-cinema-muted">
+                Duyệt/sửa tài khoản, cài đặt sắp xếp trang chủ và hồ sơ Admin
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setUsersDrawerOpen(false)}
+            aria-label="Đóng quản lý tài khoản"
+            className="rounded-lg p-1.5 text-cinema-muted hover:bg-cinema-elevated hover:text-cinema-text"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5 border-b border-cinema-border bg-cinema-bg/60 px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setTab('users');
+              setNotice(null);
+            }}
+            className={`inline-flex items-center justify-center gap-1 rounded-xl py-2 px-1 text-[11px] sm:text-xs font-semibold transition-colors ${
+              tab === 'users'
+                ? 'bg-cinema-gold text-cinema-bg font-bold'
+                : 'text-cinema-muted hover:text-cinema-text'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Tài khoản</span>
+            {pendingCount > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  tab === 'users'
+                    ? 'bg-cinema-bg text-cinema-gold'
+                    : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                {pendingCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            data-admin-settings-tab="true"
+            onClick={() => {
+              setTab('settings');
+              setNotice(null);
+            }}
+            className={`inline-flex items-center justify-center gap-1 rounded-xl py-2 px-1 text-[11px] sm:text-xs font-semibold transition-colors ${
+              tab === 'settings'
+                ? 'bg-cinema-gold text-cinema-bg font-bold'
+                : 'text-cinema-muted hover:text-cinema-text'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Cài đặt trang chủ</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('admin');
+              setNotice(null);
+            }}
+            className={`inline-flex items-center justify-center gap-1 rounded-xl py-2 px-1 text-[11px] sm:text-xs font-semibold transition-colors ${
+              tab === 'admin'
+                ? 'bg-cinema-gold text-cinema-bg font-bold'
+                : 'text-cinema-muted hover:text-cinema-text'
+            }`}
+          >
+            <Shield className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Hồ sơ Admin</span>
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {notice && (
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                notice.type === 'ok'
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                  : 'border-cinema-crimson/40 bg-cinema-crimson/10 text-cinema-crimson'
+              }`}
+            >
+              {notice.text}
+            </div>
+          )}
+
+          {tab === 'users' ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-xl border border-cinema-border bg-cinema-bg p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setFilter('all')}
+                    className={`rounded-lg px-2.5 py-1.5 font-medium ${
+                      filter === 'all'
+                        ? 'bg-cinema-gold text-cinema-bg font-bold'
+                        : 'text-cinema-muted hover:text-cinema-text'
+                    }`}
+                  >
+                    Tất cả ({users.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilter('pending')}
+                    className={`rounded-lg px-2.5 py-1.5 font-medium ${
+                      filter === 'pending'
+                        ? 'bg-amber-400 text-cinema-bg font-bold'
+                        : 'text-cinema-muted hover:text-cinema-text'
+                    }`}
+                  >
+                    Chờ duyệt ({pendingCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilter('approved')}
+                    className={`rounded-lg px-2.5 py-1.5 font-medium ${
+                      filter === 'approved'
+                        ? 'bg-emerald-400 text-cinema-bg font-bold'
+                        : 'text-cinema-muted hover:text-cinema-text'
+                    }`}
+                  >
+                    Đã duyệt ({users.length - pendingCount})
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowCreateForm((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cinema-gold px-3 py-2 text-xs font-bold text-cinema-bg hover:bg-cinema-goldHover"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>{showCreateForm ? 'Đóng form' : '+ Tạo tài khoản thường'}</span>
+                </button>
+              </div>
+
+              {showCreateForm && (
+                <form
+                  onSubmit={handleCreateUser}
+                  className="rounded-xl border border-cinema-gold/40 bg-cinema-bg p-4 space-y-3"
+                >
+                  <p className="text-xs font-bold text-cinema-gold">
+                    Tạo nhanh tài khoản người dùng (được duyệt sẵn)
+                  </p>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      required
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={createUsername}
+                      onChange={(e) => setCreateUsername(e.target.value)}
+                      placeholder="Tên đăng nhập (chữ thường)"
+                      className="rounded-lg border border-cinema-border bg-cinema-surface px-3 py-2 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={createDisplayName}
+                      onChange={(e) => setCreateDisplayName(e.target.value)}
+                      placeholder="Tên hiển thị (tuỳ chọn)"
+                      className="rounded-lg border border-cinema-border bg-cinema-surface px-3 py-2 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+                    />
+                  </div>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={createPassword}
+                    onChange={(e) => setCreatePassword(e.target.value)}
+                    placeholder="Mật khẩu (tối thiểu 6 ký tự)"
+                    className="w-full rounded-lg border border-cinema-border bg-cinema-surface px-3 py-2 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateForm(false)}
+                      className="rounded-lg border border-cinema-border px-3 py-1.5 text-xs text-cinema-muted hover:text-cinema-text"
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busyKey === 'create'}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-cinema-gold px-3.5 py-1.5 text-xs font-bold text-cinema-bg disabled:opacity-60"
+                    >
+                      {busyKey === 'create' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>Tạo tài khoản</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {loading ? (
+                <div className="flex items-center justify-center gap-2 py-10 text-xs text-cinema-muted">
+                  <Loader2 className="h-4 w-4 animate-spin text-cinema-gold" />
+                  <span>Đang tải danh sách tài khoản...</span>
+                </div>
+              ) : visibleUsers.length === 0 ? (
+                <div className="rounded-xl border border-cinema-border bg-cinema-bg/60 p-8 text-center text-xs text-cinema-muted">
+                  Chưa có tài khoản nào trong mục này.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {visibleUsers.map((item) => {
+                    const isEditing = editingUsername === item.username;
+                    const isPending = item.status === 'pending';
+                    return (
+                      <div
+                        key={item.id}
+                        data-admin-user-row={item.username}
+                        className={`rounded-xl border p-3.5 space-y-3 ${
+                          isPending
+                            ? 'border-amber-400/40 bg-amber-500/5'
+                            : 'border-cinema-border bg-cinema-bg/70'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-sm font-bold text-cinema-text">
+                                {item.displayName}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                  isPending
+                                    ? 'bg-amber-400/20 text-amber-300'
+                                    : 'bg-emerald-500/15 text-emerald-400'
+                                }`}
+                              >
+                                {isPending ? (
+                                  <>
+                                    <Clock className="h-3 w-3" />
+                                    Chờ duyệt
+                                  </>
+                                ) : (
+                                  <>
+                                    <UserCheck className="h-3 w-3" />
+                                    Đã duyệt
+                                  </>
+                                )}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 font-mono text-xs text-cinema-muted">
+                              @{item.username}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busyKey === `status:${item.username}`}
+                              onClick={() => handleToggleStatus(item)}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                                isPending
+                                  ? 'bg-emerald-500 text-cinema-bg hover:bg-emerald-400'
+                                  : 'border border-cinema-border bg-cinema-surface text-cinema-muted hover:border-amber-400/60 hover:text-amber-300'
+                              }`}
+                            >
+                              {busyKey === `status:${item.username}` ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" />
+                              )}
+                              <span>{isPending ? 'Xác nhận' : 'Tạm khóa'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isEditing ? setEditingUsername(null) : startEditUser(item)
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-surface px-2.5 py-1.5 text-xs font-medium text-cinema-text hover:border-cinema-gold"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                              <span>Sửa</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={busyKey === `del:${item.username}`}
+                              onClick={() => handleDeleteUser(item.username)}
+                              aria-label={`Xóa tài khoản ${item.username}`}
+                              className="inline-flex items-center rounded-lg border border-cinema-crimson/40 bg-cinema-crimson/10 p-1.5 text-cinema-crimson hover:bg-cinema-crimson/20 disabled:opacity-60"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isEditing && (
+                          <div className="space-y-2.5 border-t border-cinema-border/70 pt-3">
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <label className="block space-y-1 text-[11px] text-cinema-muted">
+                                <span>Tên đăng nhập mới</span>
+                                <input
+                                  type="text"
+                                  autoCapitalize="none"
+                                  autoCorrect="off"
+                                  spellCheck={false}
+                                  value={editNewUsername}
+                                  onChange={(e) => setEditNewUsername(e.target.value)}
+                                  className="w-full rounded-lg border border-cinema-border bg-cinema-surface px-2.5 py-1.5 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+                                />
+                              </label>
+                              <label className="block space-y-1 text-[11px] text-cinema-muted">
+                                <span>Tên hiển thị</span>
+                                <input
+                                  type="text"
+                                  value={editDisplayName}
+                                  onChange={(e) => setEditDisplayName(e.target.value)}
+                                  className="w-full rounded-lg border border-cinema-border bg-cinema-surface px-2.5 py-1.5 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+                                />
+                              </label>
+                            </div>
+                            <label className="block space-y-1 text-[11px] text-cinema-muted">
+                              <span>Mật khẩu mới (để trống nếu giữ nguyên)</span>
+                              <input
+                                type="password"
+                                minLength={6}
+                                value={editPassword}
+                                onChange={(e) => setEditPassword(e.target.value)}
+                                placeholder="Để trống nếu giữ mật khẩu cũ"
+                                className="w-full rounded-lg border border-cinema-border bg-cinema-surface px-2.5 py-1.5 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+                              />
+                            </label>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingUsername(null)}
+                                className="rounded-lg border border-cinema-border px-3 py-1.5 text-xs text-cinema-muted hover:text-cinema-text"
+                              >
+                                Hủy
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyKey === `edit:${item.username}`}
+                                onClick={() => handleSaveUserEdit(item.username)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-cinema-gold px-3.5 py-1.5 text-xs font-bold text-cinema-bg disabled:opacity-60"
+                              >
+                                {busyKey === `edit:${item.username}` && (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                )}
+                                <span>Lưu</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          ) : tab === 'settings' ? (
+            <div className="rounded-xl border border-cinema-border bg-cinema-bg/70 p-4 space-y-3.5">
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-cinema-gold">
+                  Sắp xếp các hàng phim trên trang chủ
+                </h3>
+                <p className="text-xs text-cinema-muted">
+                  Áp dụng chung cho tất cả người xem trên trang chủ và lưu đồng bộ vào cơ sở dữ liệu.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                {HOME_SORT_OPTIONS.map((opt) => {
+                  const selected = siteSettings.homeRowSort === opt.value;
+                  const saving = busyKey === `sort:${opt.value}`;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      data-home-sort-option={opt.value}
+                      onClick={() => handleSelectHomeSort(opt.value)}
+                      className={`flex w-full items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-colors disabled:opacity-70 ${
+                        selected
+                          ? 'border-cinema-gold bg-cinema-gold/10'
+                          : 'border-cinema-border bg-cinema-surface/80 hover:border-cinema-gold/50'
+                      }`}
+                    >
+                      <div className="space-y-0.5">
+                        <p
+                          className={`text-sm font-semibold ${
+                            selected ? 'text-cinema-gold' : 'text-cinema-text'
+                          }`}
+                        >
+                          {opt.label}
+                        </p>
+                        <p className="text-xs text-cinema-muted">{opt.desc}</p>
+                      </div>
+                      <span
+                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                          selected
+                            ? 'border-cinema-gold bg-cinema-gold text-cinema-bg'
+                            : 'border-cinema-border bg-cinema-bg'
+                        }`}
+                      >
+                        {saving ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : selected ? (
+                          <Check className="h-3 w-3" />
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <form
+              onSubmit={handleSaveAdminProfile}
+              className="rounded-xl border border-cinema-border bg-cinema-bg/70 p-4 space-y-4"
+            >
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-cinema-gold">
+                  Chỉnh sửa tài khoản Admin
+                </h3>
+                <p className="text-xs text-cinema-muted">
+                  Thay đổi được lưu trực tiếp vào cơ sở dữ liệu mà không làm gián đoạn phiên đăng nhập hiện tại.
+                </p>
+              </div>
+
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium text-cinema-muted">Tên đăng nhập Admin</span>
+                <input
+                  type="text"
+                  required
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={adminUsername}
+                  onChange={(e) => setAdminUsername(e.target.value)}
+                  className="w-full rounded-xl border border-cinema-border bg-cinema-surface px-3 py-2 text-sm text-cinema-text focus:border-cinema-gold focus:outline-none"
+                />
+              </label>
+
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium text-cinema-muted">Tên hiển thị Admin</span>
+                <input
+                  type="text"
+                  required
+                  value={adminDisplayName}
+                  onChange={(e) => setAdminDisplayName(e.target.value)}
+                  className="w-full rounded-xl border border-cinema-border bg-cinema-surface px-3 py-2 text-sm text-cinema-text focus:border-cinema-gold focus:outline-none"
+                />
+              </label>
+
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium text-cinema-muted">
+                  Mật khẩu mới (để trống nếu giữ mật khẩu hiện tại)
+                </span>
+                <input
+                  type="password"
+                  value={adminPassword}
+                  onChange={(e) => setAdminPassword(e.target.value)}
+                  placeholder="Tối thiểu 4 ký tự (nếu muốn đổi)"
+                  className="w-full rounded-xl border border-cinema-border bg-cinema-surface px-3 py-2 text-sm text-cinema-text focus:border-cinema-gold focus:outline-none"
+                />
+              </label>
+
+              <button
+                type="submit"
+                disabled={busyKey === 'admin-profile'}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-cinema-gold py-2.5 text-sm font-bold text-cinema-bg hover:bg-cinema-goldHover disabled:opacity-60"
+              >
+                {busyKey === 'admin-profile' && (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                )}
+                <span>Lưu thông tin Admin</span>
+              </button>
+            </form>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}

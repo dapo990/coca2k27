@@ -79,6 +79,7 @@ export function HeroBanner({
           title: movie.name,
           originName: movie.originName,
           year: movie.year,
+          previewOnly: true,
         }),
       })
         .then((res) => (res.ok ? (res.json() as Promise<UnifiedMovieDetail>) : null))

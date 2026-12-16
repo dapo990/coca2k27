@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  isReservedAdminUsername,
+  getEffectiveUserStatus,
+  isReservedAdminUsernameAsync,
   isValidUsername,
   normalizeUsername,
   sanitizeUserCloudData,
@@ -8,7 +9,7 @@ import {
   toPublicUser,
   userDataKey,
   userKey,
-  verifyAdminLogin,
+  verifyAdminLoginAsync,
   verifyPassword,
   type StoredUserRecord,
 } from '@/lib/server/auth';
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const adminUser = verifyAdminLogin(username, password);
+    const adminUser = await verifyAdminLoginAsync(username, password);
     if (adminUser) {
       const rawAdminData = await kvGetJson<unknown>(userDataKey(adminUser.id));
       const cloudData = sanitizeUserCloudData(rawAdminData);
@@ -44,7 +45,7 @@ export async function POST(request: NextRequest) {
       return res;
     }
 
-    if (isReservedAdminUsername(username)) {
+    if (await isReservedAdminUsernameAsync(username)) {
       return NextResponse.json(
         { error: 'Sai tên đăng nhập hoặc mật khẩu' },
         { status: 401 }
@@ -56,6 +57,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Sai tên đăng nhập hoặc mật khẩu' },
         { status: 401 }
+      );
+    }
+
+    if (getEffectiveUserStatus(record) !== 'approved') {
+      return NextResponse.json(
+        {
+          error:
+            'Tài khoản đang chờ Admin xác nhận. Vui lòng chờ Admin duyệt trước khi đăng nhập.',
+          pendingApproval: true,
+        },
+        { status: 403 }
       );
     }
 

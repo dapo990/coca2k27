@@ -4,12 +4,13 @@ import path from 'node:path';
 import type { NextRequest, NextResponse } from 'next/server';
 import { kvGetJson, kvSetJson } from './db';
 import { DEFAULT_PLAYER_PREFS, DEFAULT_PLAYLISTS } from '@/lib/sources/defaults';
-import type { PublicUser, UserCloudData, UserRole } from '@/lib/types';
+import type { PublicUser, UserAccountStatus, UserCloudData, UserRole } from '@/lib/types';
 
 export const SESSION_COOKIE_NAME = 'phimgop_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const USERS_INDEX_KEY = 'phimgop:users:index';
 export const ADMIN_OWNER_ID = 'usr_admin_owner';
+export const ADMIN_OVERRIDE_KEY = 'phimgop:admin:override';
 
 export interface ConfiguredAdminCredentials {
   username: string;
@@ -18,11 +19,19 @@ export interface ConfiguredAdminCredentials {
   displayName: string;
 }
 
+export interface StoredAdminOverride {
+  username: string;
+  displayName: string;
+  passwordHash: string;
+  updatedAt: number;
+}
+
 export interface StoredUserRecord {
   id: string;
   username: string;
   displayName: string;
   role: UserRole;
+  status?: UserAccountStatus;
   passwordHash: string;
   createdAt: number;
 }
@@ -243,8 +252,103 @@ export function verifyAdminLogin(
     username: cfg.username,
     displayName: cfg.displayName,
     role: 'admin',
+    status: 'approved',
     createdAt: 0,
   };
+}
+
+export interface EffectiveAdminProfile {
+  username: string;
+  displayName: string;
+  passwordHash: string;
+  password: string;
+  isOverridden: boolean;
+}
+
+export async function getEffectiveAdminProfile(
+  env: NodeJS.ProcessEnv = process.env
+): Promise<EffectiveAdminProfile | null> {
+  try {
+    const override = await kvGetJson<StoredAdminOverride>(ADMIN_OVERRIDE_KEY);
+    if (
+      override &&
+      typeof override.username === 'string' &&
+      isValidUsername(normalizeUsername(override.username)) &&
+      typeof override.passwordHash === 'string' &&
+      override.passwordHash.includes(':')
+    ) {
+      return {
+        username: normalizeUsername(override.username),
+        displayName: String(override.displayName || '').trim() || 'Admin',
+        passwordHash: override.passwordHash,
+        password: '',
+        isOverridden: true,
+      };
+    }
+  } catch {
+    // Fall back to environment credentials cleanly
+  }
+
+  const cfg = getConfiguredAdminCredentials(env);
+  if (!cfg) return null;
+  return {
+    username: cfg.username,
+    displayName: cfg.displayName,
+    passwordHash: cfg.passwordHash,
+    password: cfg.password,
+    isOverridden: false,
+  };
+}
+
+export async function isReservedAdminUsernameAsync(
+  username: string,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<boolean> {
+  if (isReservedAdminUsername(username, env)) return true;
+  const profile = await getEffectiveAdminProfile(env);
+  const normalized = normalizeUsername(username);
+  return Boolean(profile && normalized === profile.username);
+}
+
+export async function verifyAdminLoginAsync(
+  username: string,
+  password: string,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<PublicUser | null> {
+  const profile = await getEffectiveAdminProfile(env);
+  if (!profile) return null;
+
+  const normalized = normalizeUsername(username);
+  if (!constantTimeStringEqual(normalized, profile.username)) {
+    return null;
+  }
+
+  const passwordValid = profile.passwordHash
+    ? verifyPassword(password, profile.passwordHash)
+    : constantTimeStringEqual(password, profile.password);
+
+  if (!passwordValid) return null;
+
+  return {
+    id: ADMIN_OWNER_ID,
+    username: profile.username,
+    displayName: profile.displayName,
+    role: 'admin',
+    status: 'approved',
+    createdAt: 0,
+  };
+}
+
+export function getEffectiveUserStatus(
+  record: Pick<StoredUserRecord, 'status'>
+): UserAccountStatus {
+  return record.status === 'pending' ? 'pending' : 'approved';
+}
+
+export function canUserAccessPlayback(user: PublicUser | null): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return (user.status ?? 'approved') === 'approved';
 }
 
 export function determineNewUserRole(
@@ -278,6 +382,7 @@ export function toPublicUser(record: StoredUserRecord): PublicUser {
     username: record.username,
     displayName: record.displayName,
     role: 'user',
+    status: getEffectiveUserStatus(record),
     createdAt: record.createdAt,
   };
 }
@@ -290,35 +395,34 @@ export async function getSessionUserFromRequest(
   if (!payload) return null;
 
   if (payload.uid === ADMIN_OWNER_ID) {
-    const cfg = getConfiguredAdminCredentials();
-    if (!cfg || payload.role !== 'admin' || payload.username !== cfg.username) {
+    const profile = await getEffectiveAdminProfile();
+    if (!profile || payload.role !== 'admin' || payload.username !== profile.username) {
       return null;
     }
     return {
       id: ADMIN_OWNER_ID,
-      username: cfg.username,
-      displayName: cfg.displayName,
+      username: profile.username,
+      displayName: profile.displayName,
       role: 'admin',
+      status: 'approved',
       createdAt: 0,
     };
   }
 
   try {
     const record = await kvGetJson<StoredUserRecord>(userKey(payload.username));
-    if (record && record.id === payload.uid) {
+    if (
+      record &&
+      record.id === payload.uid &&
+      getEffectiveUserStatus(record) === 'approved'
+    ) {
       return toPublicUser(record);
     }
   } catch {
-    // Fallback to signed token claims if storage read failed transiently
+    return null;
   }
 
-  return {
-    id: payload.uid,
-    username: payload.username,
-    displayName: payload.username,
-    role: 'user',
-    createdAt: Date.now(),
-  };
+  return null;
 }
 
 export function isSecureRequest(request?: NextRequest): boolean {

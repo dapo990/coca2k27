@@ -18,6 +18,7 @@ import {
   Sparkles,
   Tv,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { MovieCard } from './MovieCard';
@@ -53,6 +54,9 @@ export function Navbar() {
     promptInstallPwa,
     quickViewMovie,
     isSourcesDrawerOpen,
+    isUsersDrawerOpen,
+    setUsersDrawerOpen,
+    pendingUsersCount,
   } = useStore();
 
   const [query, setQuery] = useState('');
@@ -130,7 +134,7 @@ export function Navbar() {
           setTimeout(() => inputRef.current?.focus(), 40);
         }
       } else if (e.key === 'Escape') {
-        if (quickViewMovie || isSourcesDrawerOpen) return;
+        if (quickViewMovie || isSourcesDrawerOpen || isUsersDrawerOpen) return;
         setDropdownOpen(false);
         setMobileSearchOpen(false);
         setDesktopSearchOpen(false);
@@ -138,11 +142,11 @@ export function Navbar() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [quickViewMovie, isSourcesDrawerOpen]);
+  }, [quickViewMovie, isSourcesDrawerOpen, isUsersDrawerOpen]);
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
-      if (quickViewMovie || isSourcesDrawerOpen) return;
+      if (quickViewMovie || isSourcesDrawerOpen || isUsersDrawerOpen) return;
       const node = e.target as Node;
       if (e.target instanceof Element && e.target.closest('[role="dialog"]')) {
         return;
@@ -157,7 +161,7 @@ export function Navbar() {
     };
     document.addEventListener('mousedown', onClickOutside);
     return () => document.removeEventListener('mousedown', onClickOutside);
-  }, [quickViewMovie, isSourcesDrawerOpen]);
+  }, [quickViewMovie, isSourcesDrawerOpen, isUsersDrawerOpen]);
 
   useEffect(() => {
     if (!isSearchPage) return;
@@ -251,13 +255,35 @@ export function Navbar() {
     [query, quickResults]
   );
 
+  const handleLogoClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    if (typeof window === 'undefined') return;
+    if (
+      window.location.pathname === '/' &&
+      !window.location.search &&
+      !window.location.hash
+    ) {
+      window.location.reload();
+    } else {
+      window.location.assign('/');
+    }
+  };
+
   return (
     <>
       <header className="sticky top-0 z-[44] border-b border-cinema-border/80 bg-cinema-bg/90 backdrop-blur-xl">
         <div ref={boxRef}>
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-4 xl:px-6">
           <div className="flex items-center gap-3 xl:gap-4 shrink-0">
-            <Link href="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0 group">
+            <a
+              href="/"
+              data-brand-logo="true"
+              onClick={handleLogoClick}
+              className="flex items-center gap-2 sm:gap-2.5 shrink-0 group"
+            >
               <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-cinema-gold text-cinema-bg font-bold shadow-sm transition-transform group-hover:scale-105">
                 {showChristmas && (
                   <svg
@@ -276,7 +302,7 @@ export function Navbar() {
               <span className="text-base sm:text-lg font-bold tracking-tight text-cinema-text">
                 PhimGộp
               </span>
-            </Link>
+            </a>
 
             <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1">
               {NAV_ITEMS.map((item) => {
@@ -459,6 +485,14 @@ export function Navbar() {
                       ADMIN
                     </span>
                   )}
+                  {isAdmin && pendingUsersCount > 0 && (
+                    <span
+                      title={`${pendingUsersCount} tài khoản đang chờ duyệt`}
+                      className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[9px] font-black text-cinema-bg"
+                    >
+                      {pendingUsersCount}
+                    </span>
+                  )}
                 </button>
 
                 {accountMenuOpen && (
@@ -476,17 +510,38 @@ export function Navbar() {
                       <span>Thư viện &amp; đồng bộ</span>
                     </Link>
                     {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          setSourcesDrawerOpen(true);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-cinema-gold hover:bg-cinema-elevated"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        <span>Quản lý nguồn phim</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          data-admin-users-trigger="true"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            setUsersDrawerOpen(true);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-cinema-gold hover:bg-cinema-elevated"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Users className="h-3.5 w-3.5" />
+                            <span>Tài khoản &amp; Cài đặt</span>
+                          </span>
+                          {pendingUsersCount > 0 && (
+                            <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-cinema-bg">
+                              {pendingUsersCount}
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            setSourcesDrawerOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-cinema-gold hover:bg-cinema-elevated"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          <span>Quản lý nguồn phim</span>
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"

@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   Layers,
   Loader2,
+  Lock,
   Search,
   Server,
 } from 'lucide-react';
@@ -71,6 +72,9 @@ export default function WatchPage({
 
   const {
     hydrated,
+    authLoading,
+    user,
+    setAuthModalOpen,
     isAdmin,
     sources,
     history,
@@ -100,7 +104,12 @@ export default function WatchPage({
   const [epWatchFilter, setEpWatchFilter] = useState<'all' | 'unwatched'>('all');
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || authLoading) return;
+    if (!user) {
+      setDetail(null);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
 
     async function loadDetail() {
@@ -176,7 +185,7 @@ export default function WatchPage({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, primarySourceId, slug, isAdmin]);
+  }, [hydrated, authLoading, user?.id, primarySourceId, slug, isAdmin]);
 
   const activeMatch: SourceDetailMatch | undefined = useMemo(() => {
     if (!detail) return undefined;
@@ -345,6 +354,44 @@ export default function WatchPage({
       return true;
     });
   }, [activeServer, epFilter, epWatchFilter, isEpisodeWatched, canonicalKey]);
+
+  if (!authLoading && !user) {
+    return (
+      <div
+        data-watch-auth-gate="true"
+        className="mx-auto flex min-h-[65vh] max-w-2xl flex-col items-center justify-center px-4 py-16 text-center space-y-5"
+      >
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-cinema-gold/40 bg-cinema-gold/10 text-cinema-gold">
+          <Lock className="h-8 w-8" />
+        </div>
+        <div className="space-y-2">
+          <h1 className="text-xl font-bold text-cinema-text sm:text-2xl">
+            Cần đăng nhập để xem phim
+          </h1>
+          <p className="max-w-md text-sm text-cinema-muted">
+            Chỉ tài khoản đã được <strong className="text-cinema-gold">Admin xác nhận</strong> mới có thể xem phim và đồng bộ lịch sử xem.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(true)}
+            className="inline-flex items-center gap-2 rounded-xl bg-cinema-gold px-5 py-2.5 text-sm font-bold text-cinema-bg hover:bg-cinema-goldHover transition-colors"
+          >
+            <Lock className="h-4 w-4" />
+            <span>Đăng nhập / Tạo tài khoản</span>
+          </button>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2 rounded-xl border border-cinema-border bg-cinema-surface px-4 py-2.5 text-sm font-medium text-cinema-text hover:border-cinema-gold"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            <span>Về trang chủ</span>
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (loading) {
     return (

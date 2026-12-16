@@ -4,8 +4,25 @@ import React, { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { MovieCard } from './MovieCard';
-import type { HomeSectionDef } from '@/lib/homeDiscovery';
+import {
+  HOME_ROW_VISIBLE_LIMIT,
+  type HomeBadgeTone,
+  type HomeSectionDef,
+} from '@/lib/homeDiscovery';
 import type { UnifiedMovie } from '@/lib/types';
+
+const BADGE_TONE_CLASSES: Record<HomeBadgeTone, string> = {
+  marvel: 'bg-[#E50914] text-white',
+  dc: 'bg-[#0476F2] text-white',
+  ghibli: 'bg-sky-600 text-white',
+  pixar: 'bg-cyan-400 text-[#0D0E12]',
+  dreamworks: 'bg-indigo-500 text-white',
+  a24: 'bg-zinc-100 text-[#0D0E12]',
+  imdb: 'bg-[#F5C518] text-[#0D0E12]',
+  oscar: 'bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-[#0D0E12]',
+  awards: 'bg-gradient-to-r from-emerald-400 to-teal-300 text-[#0D0E12]',
+  tvb: 'bg-gradient-to-r from-rose-600 via-red-600 to-amber-500 text-white',
+};
 
 export function NetflixMovieRow({
   section,
@@ -61,7 +78,7 @@ export function NetflixMovieRow({
     });
   };
 
-  const items = (movies || []).slice(0, 16);
+  const items = (movies || []).slice(0, HOME_ROW_VISIBLE_LIMIT);
   const showSkeleton = movies === undefined || (loading && items.length === 0);
 
   return (
@@ -76,9 +93,7 @@ export function NetflixMovieRow({
           {section.badge && (
             <span
               className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-black tracking-wider shadow-sm ${
-                section.badgeTone === 'ghibli'
-                  ? 'bg-sky-600 text-white'
-                  : 'bg-[#E50914] text-white'
+                section.badgeTone ? BADGE_TONE_CLASSES[section.badgeTone] : 'bg-[#E50914] text-white'
               }`}
             >
               {section.badge}
@@ -140,6 +155,7 @@ export function NetflixMovieRow({
           {items.map((movie) => (
             <div
               key={`${section.id}-${movie.canonicalKey}`}
+              data-movie-key={movie.canonicalKey}
               className="w-[138px] sm:w-[175px] md:w-[190px] shrink-0 snap-start flex flex-col"
             >
               <MovieCard

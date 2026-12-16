@@ -9,6 +9,7 @@ import { NetflixMovieRow } from '@/components/NetflixMovieRow';
 import { useStore } from '@/components/StoreProvider';
 import { TopTrendingRail } from '@/components/TopTrendingRail';
 import {
+  allocateUniqueHomeRows,
   buildSearchKeywordsForSection,
   curateCollectionMovies,
   dedupeMoviesByKey,
@@ -17,10 +18,65 @@ import {
   HOVER_TRAILER_DELAY_MS,
   pickRandomCatalogPage,
   shuffleMovies,
+  type HomeBadgeTone,
   type HomeSectionDef,
 } from '@/lib/homeDiscovery';
-import { selectTopTrending } from '@/lib/trending';
-import type { SourceStatus, UnifiedMovie, UnifiedMovieDetail } from '@/lib/types';
+
+const HOME_PILL_STYLES: Record<HomeBadgeTone, { pill: string; dot: string }> = {
+  marvel: {
+    pill: 'border-[#E50914]/50 bg-[#E50914]/15 text-white hover:bg-[#E50914]/30',
+    dot: 'bg-[#E50914]',
+  },
+  dc: {
+    pill: 'border-[#0476F2]/50 bg-[#0476F2]/15 text-sky-100 hover:bg-[#0476F2]/30',
+    dot: 'bg-[#0476F2]',
+  },
+  ghibli: {
+    pill: 'border-sky-400/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25',
+    dot: 'bg-sky-400',
+  },
+  pixar: {
+    pill: 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25',
+    dot: 'bg-cyan-400',
+  },
+  dreamworks: {
+    pill: 'border-indigo-400/50 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25',
+    dot: 'bg-indigo-400',
+  },
+  a24: {
+    pill: 'border-zinc-300/50 bg-zinc-100/10 text-zinc-100 hover:bg-zinc-100/20',
+    dot: 'bg-zinc-200',
+  },
+  imdb: {
+    pill: 'border-cinema-gold/50 bg-cinema-gold/15 text-cinema-gold hover:bg-cinema-gold/25',
+    dot: 'bg-cinema-gold',
+  },
+  oscar: {
+    pill: 'border-cinema-gold/50 bg-cinema-gold/15 text-cinema-gold hover:bg-cinema-gold/25',
+    dot: 'bg-cinema-gold',
+  },
+  awards: {
+    pill: 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25',
+    dot: 'bg-emerald-400',
+  },
+  tvb: {
+    pill: 'border-rose-500/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25',
+    dot: 'bg-rose-400',
+  },
+};
+import type {
+  HomeRowSortMode,
+  SourceStatus,
+  UnifiedMovie,
+  UnifiedMovieDetail,
+} from '@/lib/types';
+
+const HOME_SORT_LABELS: Record<HomeRowSortMode, string> = {
+  random: 'Ngẫu nhiên',
+  imdb: 'Điểm IMDb cao nhất',
+  year: 'Năm mới nhất',
+  name: 'Tên phim A–Z',
+};
 
 function formatShortTime(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '00:00';
@@ -37,6 +93,7 @@ export default function HomePage() {
     isAdmin,
     setAuthModalOpen,
     sources,
+    siteSettings,
     history,
     removeHistoryItem,
     setSourcesDrawerOpen,
@@ -88,6 +145,7 @@ export default function HomePage() {
           title: movie.name,
           originName: movie.originName,
           year: movie.year,
+          previewOnly: true,
         }),
       })
         .then((res) => (res.ok ? (res.json() as Promise<UnifiedMovieDetail>) : null))
@@ -172,7 +230,8 @@ export default function HomePage() {
           items = json.items || [];
           latestStatuses = json.sourceStatuses;
 
-          if (items.length < 6 && randomPage !== 1) {
+          const minCatalogPool = section.id === 'moi-cap-nhat' ? 30 : 22;
+          if (items.length === 0 && randomPage !== 1) {
             const fallbackRes = await fetch('/api/catalog', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -183,12 +242,38 @@ export default function HomePage() {
                 merge: true,
               }),
             });
-            json = (await fallbackRes.json()) as {
+            const fallbackJson = (await fallbackRes.json()) as {
               items?: UnifiedMovie[];
               sourceStatuses?: SourceStatus[];
             };
-            items = json.items || items;
-            latestStatuses = json.sourceStatuses || latestStatuses;
+            items = fallbackJson.items || items;
+            latestStatuses = latestStatuses || fallbackJson.sourceStatuses;
+          } else if (items.length < minCatalogPool) {
+            const fallbackPage =
+              randomPage < section.maxRandomPage
+                ? randomPage + 1
+                : randomPage > 1
+                  ? randomPage - 1
+                  : 2;
+            if (fallbackPage !== randomPage) {
+              const fallbackRes = await fetch('/api/catalog', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  sources,
+                  category: section.category,
+                  page: fallbackPage,
+                  merge: true,
+                }),
+              });
+              const fallbackJson = (await fallbackRes.json()) as {
+                items?: UnifiedMovie[];
+                sourceStatuses?: SourceStatus[];
+              };
+              const fallbackItems = fallbackJson.items || [];
+              items = dedupeMoviesByKey([items, fallbackItems]);
+              latestStatuses = latestStatuses || fallbackJson.sourceStatuses;
+            }
           }
         } else {
           const pickedKeywords = buildSearchKeywordsForSection(section);
@@ -289,18 +374,9 @@ export default function HomePage() {
     (s) => s.eager && loadingSections[s.id]
   );
 
-  const topTrending = useMemo(
-    () =>
-      selectTopTrending(
-        [
-          sectionsData['moi-cap-nhat'] || [],
-          sectionsData['marvel-studios'] || [],
-          sectionsData['studio-ghibli'] || [],
-          sectionsData['han-quoc'] || [],
-        ],
-        10
-      ),
-    [sectionsData]
+  const { topTrending, rowsById } = useMemo(
+    () => allocateUniqueHomeRows(sectionsData, siteSettings.homeRowSort),
+    [sectionsData, siteSettings.homeRowSort]
   );
 
   const spotlightKey = spotlightMovie
@@ -362,6 +438,14 @@ export default function HomePage() {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-3">
+                {siteSettings.homeRowSort !== 'random' && (
+                  <span
+                    data-home-sort-badge={siteSettings.homeRowSort}
+                    className="rounded-lg border border-cinema-border bg-cinema-bg px-2.5 py-1 text-[11px] font-medium text-cinema-muted"
+                  >
+                    Sắp xếp: <strong className="text-cinema-gold">{HOME_SORT_LABELS[siteSettings.homeRowSort]}</strong>
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -402,28 +486,24 @@ export default function HomePage() {
             data-home-quick-pills="true"
             className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1"
           >
-            {HOME_SECTIONS.map((sec) => (
-              <button
-                key={`pill-${sec.id}`}
-                type="button"
-                onClick={() => handleQuickJump(sec.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                  sec.badgeTone === 'marvel'
-                    ? 'border-[#E50914]/50 bg-[#E50914]/15 text-white hover:bg-[#E50914]/30'
-                    : sec.badgeTone === 'ghibli'
-                      ? 'border-sky-400/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+            {HOME_SECTIONS.map((sec) => {
+              const toneStyle = sec.badgeTone ? HOME_PILL_STYLES[sec.badgeTone] : null;
+              return (
+                <button
+                  key={`pill-${sec.id}`}
+                  type="button"
+                  onClick={() => handleQuickJump(sec.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    toneStyle
+                      ? toneStyle.pill
                       : 'border-cinema-border bg-cinema-surface/80 text-cinema-text hover:border-cinema-gold/60 hover:text-cinema-gold'
-                }`}
-              >
-                {sec.badgeTone === 'marvel' && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#E50914]" />
-                )}
-                {sec.badgeTone === 'ghibli' && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
-                )}
-                <span>{sec.shortLabel}</span>
-              </button>
-            ))}
+                  }`}
+                >
+                  {toneStyle && <span className={`h-1.5 w-1.5 rounded-full ${toneStyle.dot}`} />}
+                  <span>{sec.shortLabel}</span>
+                </button>
+              );
+            })}
           </nav>
 
           {/* Continue Watching Rail */}
@@ -520,13 +600,13 @@ export default function HomePage() {
             />
           )}
 
-          {/* Netflix-style 15 Themed Horizontal Movie Rows */}
+          {/* Netflix-style 39 Themed Horizontal Movie Rows */}
           <div className="space-y-8 sm:space-y-10">
             {HOME_SECTIONS.map((sec) => (
               <NetflixMovieRow
                 key={sec.id}
                 section={sec}
-                movies={sectionsData[sec.id]}
+                movies={rowsById[sec.id]}
                 loading={Boolean(loadingSections[sec.id])}
                 onVisible={handleSectionVisible}
                 onMovieHoverStart={handleMovieHoverStart}

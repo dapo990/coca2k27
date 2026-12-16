@@ -30,6 +30,7 @@ import type {
   PublicUser,
   ShowSkipConfigMap,
   ShowSkipRule,
+  SiteSettings,
   SourceAdapterType,
   SourceConfig,
   SourceHealthResult,
@@ -48,21 +49,34 @@ interface BeforeInstallPromptEvent extends Event {
 
 export type AccountSyncStatus = 'local' | 'syncing' | 'synced' | 'error';
 
+export interface RegisterResult {
+  pendingApproval: boolean;
+  message: string;
+  user: PublicUser | null;
+}
+
 interface StoreContextValue {
   hydrated: boolean;
   user: PublicUser | null;
+  setCurrentUser: (next: PublicUser | null) => void;
   isAdmin: boolean;
   authLoading: boolean;
   storageMode: StorageBackendMode;
   syncStatus: AccountSyncStatus;
   isAuthModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
+  isUsersDrawerOpen: boolean;
+  setUsersDrawerOpen: (open: boolean) => void;
+  pendingUsersCount: number;
+  refreshPendingUsersCount: () => Promise<void>;
+  siteSettings: SiteSettings;
+  updateSiteSettings: (patch: Partial<SiteSettings>) => Promise<SiteSettings>;
   login: (username: string, password: string) => Promise<PublicUser>;
   register: (input: {
     username: string;
     password: string;
     displayName?: string;
-  }) => Promise<PublicUser>;
+  }) => Promise<RegisterResult>;
   logout: () => Promise<void>;
   sources: SourceConfig[];
   history: WatchHistoryEntry[];
@@ -215,6 +229,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [healthMap, setHealthMap] = useState<Record<string, SourceHealthResult>>({});
   const [isCheckingHealth, setIsCheckingHealth] = useState(false);
   const [isSourcesDrawerOpen, setSourcesDrawerOpen] = useState(false);
+  const [isUsersDrawerOpen, setUsersDrawerOpen] = useState(false);
+  const [pendingUsersCount, setPendingUsersCount] = useState(0);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>({ homeRowSort: 'random' });
   const [quickViewMovie, setQuickViewMovie] = useState<UnifiedMovie | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
@@ -274,6 +291,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshPendingUsersCount = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/users', { cache: 'no-store' });
+      if (res.ok) {
+        const json = (await res.json()) as { pendingCount?: number };
+        setPendingUsersCount(typeof json.pendingCount === 'number' ? json.pendingCount : 0);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAdmin) {
+      refreshPendingUsersCount();
+    } else {
+      setPendingUsersCount(0);
+    }
+  }, [isAdmin, refreshPendingUsersCount]);
+
   useEffect(() => {
     const localHist = loadHistory();
     const localFav = loadFavorites();
@@ -294,7 +331,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     (async () => {
       try {
-        const meRes = await fetch('/api/auth/me', { cache: 'no-store' });
+        const [meRes, settingsRes] = await Promise.all([
+          fetch('/api/auth/me', { cache: 'no-store' }),
+          fetch('/api/settings', { cache: 'no-store' }).catch(() => null),
+        ]);
+        if (!cancelled && settingsRes && settingsRes.ok) {
+          const settingsJson = (await settingsRes.json().catch(() => ({}))) as {
+            settings?: SiteSettings;
+          };
+          if (settingsJson.settings) {
+            setSiteSettings(settingsJson.settings);
+          }
+        }
         if (!meRes.ok) return;
         const meJson = (await meRes.json()) as {
           user?: PublicUser | null;
@@ -450,7 +498,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       username: string;
       password: string;
       displayName?: string;
-    }): Promise<PublicUser> => {
+    }): Promise<RegisterResult> => {
       const initialData: UserCloudData = {
         history,
         favorites,
@@ -472,16 +520,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
-        user?: PublicUser;
+        user?: PublicUser | null;
+        pendingApproval?: boolean;
+        message?: string;
         data?: UserCloudData;
         storageMode?: StorageBackendMode;
         error?: string;
       };
-      if (!res.ok || !json.user) {
+      if (!res.ok) {
         throw new Error(json.error || 'Tạo tài khoản thất bại');
       }
 
       if (json.storageMode) setStorageMode(json.storageMode);
+
+      if (json.pendingApproval || !json.user) {
+        return {
+          pendingApproval: true,
+          message:
+            json.message ||
+            'Đăng ký thành công! Tài khoản đang chờ Admin xác nhận trước khi có thể đăng nhập và xem phim.',
+          user: null,
+        };
+      }
+
       setUser(json.user);
       if (json.data) {
         applyCloudSnapshot(json.data);
@@ -492,7 +553,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
       setAuthModalOpen(false);
       reloadToHome();
-      return json.user;
+      return {
+        pendingApproval: false,
+        message: '',
+        user: json.user,
+      };
     },
     [
       history,
@@ -528,6 +593,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     skipNextAutoSyncRef.current = true;
     setUser(null);
     setSourcesDrawerOpen(false);
+    setUsersDrawerOpen(false);
+    setPendingUsersCount(0);
     setHistory([]);
     saveHistory([]);
     setFavorites([]);
@@ -873,6 +940,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const updateSiteSettings = useCallback(
+    async (patch: Partial<SiteSettings>): Promise<SiteSettings> => {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        settings?: SiteSettings;
+        error?: string;
+      };
+      if (!res.ok || !json.settings) {
+        throw new Error(json.error || 'Không lưu được cài đặt trang chủ');
+      }
+      setSiteSettings(json.settings);
+      return json.settings;
+    },
+    []
+  );
+
   const exportBackup = useCallback(() => {
     const payload = buildBackupPayload({
       sources: isAdmin ? sources : [],
@@ -1008,12 +1095,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       value={{
         hydrated,
         user,
+        setCurrentUser: setUser,
         isAdmin,
         authLoading,
         storageMode,
         syncStatus,
         isAuthModalOpen,
         setAuthModalOpen,
+        isUsersDrawerOpen,
+        setUsersDrawerOpen,
+        pendingUsersCount,
+        refreshPendingUsersCount,
+        siteSettings,
+        updateSiteSettings,
         login,
         register,
         logout,

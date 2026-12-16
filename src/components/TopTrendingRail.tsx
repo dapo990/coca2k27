@@ -37,7 +37,7 @@ export function TopTrendingRail({
   };
 
   return (
-    <section className="space-y-4">
+    <section data-home-row="top-trending" className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Flame className="h-5 w-5 text-cinema-gold" />
@@ -79,6 +79,7 @@ export function TopTrendingRail({
           return (
             <div
               key={`top-${movie.canonicalKey}`}
+              data-movie-key={movie.canonicalKey}
               onMouseEnter={() => onMovieHoverStart?.(movie)}
               onMouseLeave={() => onMovieHoverEnd?.(movie)}
               onClick={() => onMovieHoverEnd?.(movie)}

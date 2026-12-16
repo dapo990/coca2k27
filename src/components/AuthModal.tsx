@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Lock, ShieldCheck, User, UserPlus, X } from 'lucide-react';
 import { useStore } from './StoreProvider';
 
@@ -12,10 +12,16 @@ export function AuthModal() {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const usernameInputRef = useRef<HTMLInputElement>(null);
+  const displayNameInputRef = useRef<HTMLInputElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isAuthModalOpen) return;
     setErrorMsg(null);
+    setSuccessMsg(null);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setAuthModalOpen(false);
@@ -25,36 +31,83 @@ export function AuthModal() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isAuthModalOpen, setAuthModalOpen]);
 
-  if (!isAuthModalOpen) return null;
+  useEffect(() => {
+    if (!isAuthModalOpen) return;
+    const timer = setTimeout(() => {
+      usernameInputRef.current?.focus();
+    }, 30);
+    return () => clearTimeout(timer);
+  }, [isAuthModalOpen, mode]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitForm = async () => {
+    if (submitting) return;
     setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const trimmedUser = username.trim();
+    if (!trimmedUser) {
+      setErrorMsg('Vui lòng nhập tên đăng nhập');
+      usernameInputRef.current?.focus();
+      return;
+    }
+
     if (mode === 'register') {
-      const trimmedUser = username.trim();
       if (/[A-Z]/.test(trimmedUser)) {
         setErrorMsg(
           'Tên đăng nhập không được chứa chữ in hoa (chỉ gồm chữ thường a–z, số hoặc dấu . _ -)'
         );
+        usernameInputRef.current?.focus();
+        return;
+      }
+      if (trimmedUser.length < 3) {
+        setErrorMsg('Tên đăng nhập phải có ít nhất 3 ký tự');
+        usernameInputRef.current?.focus();
         return;
       }
     }
+
+    if (!password) {
+      setErrorMsg('Vui lòng nhập mật khẩu');
+      passwordInputRef.current?.focus();
+      return;
+    }
+    if (mode === 'register' && password.length < 6) {
+      setErrorMsg('Mật khẩu phải có ít nhất 6 ký tự');
+      passwordInputRef.current?.focus();
+      return;
+    }
+
     setSubmitting(true);
     try {
       if (mode === 'login') {
         await login(username, password);
+        setUsername('');
+        setDisplayName('');
+        setPassword('');
       } else {
-        await register({ username, password, displayName });
+        const result = await register({ username, password, displayName });
+        if (result.pendingApproval) {
+          setSuccessMsg(result.message);
+          setPassword('');
+        } else {
+          setUsername('');
+          setDisplayName('');
+          setPassword('');
+        }
       }
-      setUsername('');
-      setDisplayName('');
-      setPassword('');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Có lỗi xảy ra');
     } finally {
       setSubmitting(false);
     }
   };
+
+  if (!isAuthModalOpen) return null;
+
+  const isEnterKey = (e: React.KeyboardEvent<HTMLInputElement>) =>
+    (e.key === 'Enter' || e.code === 'NumpadEnter' || e.keyCode === 13) &&
+    !e.shiftKey &&
+    !e.repeat;
 
   return (
     <div
@@ -93,6 +146,7 @@ export function AuthModal() {
             onClick={() => {
               setMode('login');
               setErrorMsg(null);
+              setSuccessMsg(null);
             }}
             className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
               mode === 'login'
@@ -107,6 +161,7 @@ export function AuthModal() {
             onClick={() => {
               setMode('register');
               setErrorMsg(null);
+              setSuccessMsg(null);
             }}
             className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
               mode === 'register'
@@ -118,20 +173,36 @@ export function AuthModal() {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form
+          onSubmit={(e) => e.preventDefault()}
+          noValidate
+          className="space-y-3.5"
+        >
           <label className="block space-y-1 text-xs">
             <span className="font-medium text-cinema-muted">Tên đăng nhập</span>
             <div className="relative flex items-center">
               <User className="pointer-events-none absolute left-3 h-4 w-4 text-cinema-muted" />
               <input
+                ref={usernameInputRef}
                 type="text"
                 required
+                enterKeyHint="next"
                 autoComplete="username"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
+                onKeyDown={(e) => {
+                  if (!isEnterKey(e)) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const target =
+                    mode === 'register'
+                      ? displayNameInputRef.current
+                      : passwordInputRef.current;
+                  requestAnimationFrame(() => target?.focus());
+                }}
                 placeholder="vd: minh2007 (chữ thường, số, . _ -)"
                 className="w-full rounded-xl border border-cinema-border bg-cinema-bg py-2.5 pl-9 pr-3 text-base sm:text-sm text-cinema-text focus:border-cinema-gold focus:outline-none"
               />
@@ -144,10 +215,18 @@ export function AuthModal() {
               <div className="relative flex items-center">
                 <UserPlus className="pointer-events-none absolute left-3 h-4 w-4 text-cinema-muted" />
                 <input
+                  ref={displayNameInputRef}
                   type="text"
+                  enterKeyHint="next"
                   autoComplete="nickname"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (!isEnterKey(e)) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    requestAnimationFrame(() => passwordInputRef.current?.focus());
+                  }}
                   placeholder="vd: Coca"
                   className="w-full rounded-xl border border-cinema-border bg-cinema-bg py-2.5 pl-9 pr-3 text-base sm:text-sm text-cinema-text focus:border-cinema-gold focus:outline-none"
                 />
@@ -160,12 +239,20 @@ export function AuthModal() {
             <div className="relative flex items-center">
               <Lock className="pointer-events-none absolute left-3 h-4 w-4 text-cinema-muted" />
               <input
+                ref={passwordInputRef}
                 type="password"
                 required
+                enterKeyHint={mode === 'login' ? 'go' : 'done'}
                 minLength={mode === 'register' ? 6 : 1}
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (!isEnterKey(e)) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void submitForm();
+                }}
                 placeholder={mode === 'login' ? 'Nhập mật khẩu' : 'Ít nhất 6 ký tự'}
                 className="w-full rounded-xl border border-cinema-border bg-cinema-bg py-2.5 pl-9 pr-3 text-base sm:text-sm text-cinema-text focus:border-cinema-gold focus:outline-none"
               />
@@ -178,8 +265,18 @@ export function AuthModal() {
             </p>
           )}
 
+          {successMsg && (
+            <p
+              data-pending-approval-notice="true"
+              className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-200"
+            >
+              {successMsg}
+            </p>
+          )}
+
           <button
-            type="submit"
+            type="button"
+            onClick={() => void submitForm()}
             disabled={submitting}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-cinema-gold py-2.5 text-sm font-bold text-cinema-bg hover:bg-cinema-goldHover disabled:opacity-60 transition-colors"
           >
@@ -192,7 +289,7 @@ export function AuthModal() {
           <ShieldCheck className="h-4 w-4 shrink-0 text-cinema-gold mt-0.5" />
           <div>
             <p>
-              Tài khoản giúp tự động lưu &amp; đồng bộ lịch sử xem, phim yêu thích và danh sách phát trên mọi thiết bị.
+              Tài khoản mới cần <strong className="text-cinema-gold">Admin xác nhận</strong> trước khi đăng nhập và xem phim. Mọi lịch sử xem &amp; yêu thích tự động đồng bộ đa thiết bị.
             </p>
             {storageMode === 'ephemeral' && (
               <p className="mt-1 text-amber-300">

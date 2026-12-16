@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ADMIN_OWNER_ID,
+  canUserAccessPlayback,
   determineNewUserRole,
+  getEffectiveUserStatus,
   hashPassword,
   isReservedAdminUsername,
   isValidUsername,
@@ -127,6 +129,39 @@ test('validateRegistrationUsername rejects uppercase letters and invalid formats
     ok: true,
     username: 'user.test-1',
   });
+});
+
+test('approval status and playback access control enforce pending vs approved and admin bypass', () => {
+  assert.equal(getEffectiveUserStatus({ status: 'pending' }), 'pending');
+  assert.equal(getEffectiveUserStatus({ status: 'approved' }), 'approved');
+  assert.equal(getEffectiveUserStatus({}), 'approved');
+
+  const pendingPublic = toPublicUser({
+    id: 'usr_p1',
+    username: 'cho_duyet',
+    displayName: 'Cho Duyet',
+    role: 'user',
+    status: 'pending',
+    passwordHash: 'x:y',
+    createdAt: 100,
+  });
+  assert.equal(pendingPublic.status, 'pending');
+  assert.equal(canUserAccessPlayback(null), false);
+  assert.equal(canUserAccessPlayback(pendingPublic), false);
+
+  const approvedPublic = { ...pendingPublic, status: 'approved' as const };
+  assert.equal(canUserAccessPlayback(approvedPublic), true);
+  assert.equal(
+    canUserAccessPlayback({
+      id: ADMIN_OWNER_ID,
+      username: 'admin',
+      displayName: 'Admin',
+      role: 'admin',
+      status: 'approved',
+      createdAt: 0,
+    }),
+    true
+  );
 });
 
 test('public sanitizer replaces KKPhim/Phim4K/NguonC with neutral Server 1/2/3 labels', () => {

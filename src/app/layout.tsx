@@ -4,6 +4,7 @@ import './globals.css';
 import { StoreProvider } from '@/components/StoreProvider';
 import { Navbar } from '@/components/Navbar';
 import { SourcesDrawer } from '@/components/SourcesDrawer';
+import { AdminUsersDrawer } from '@/components/AdminUsersDrawer';
 import { QuickViewModal } from '@/components/QuickViewModal';
 import { PwaRegister } from '@/components/PwaRegister';
 import { ChristmasDecor } from '@/components/ChristmasDecor';
@@ -73,6 +74,7 @@ export default function RootLayout({
           <main className="min-h-[calc(100vh-4rem)] pb-20 lg:pb-0">{children}</main>
           <MobileBottomNav />
           <SourcesDrawer />
+          <AdminUsersDrawer />
           <QuickViewModal />
           <AuthModal />
         </StoreProvider>

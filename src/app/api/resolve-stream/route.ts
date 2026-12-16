@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { canUserAccessPlayback, getSessionUserFromRequest } from '@/lib/server/auth';
 import { resolveEmbedToHls } from '@/lib/streamResolver';
 
 export async function GET(request: NextRequest) {
+  const user = await getSessionUserFromRequest(request);
+  if (!canUserAccessPlayback(user)) {
+    return NextResponse.json(
+      { error: 'Vui lòng đăng nhập tài khoản đã được Admin xác nhận để xem phim' },
+      { status: 401 }
+    );
+  }
   const embedUrl = request.nextUrl.searchParams.get('embedUrl');
   if (!embedUrl) {
     return NextResponse.json({ error: 'Thiếu embedUrl' }, { status: 400 });
@@ -20,6 +28,13 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const user = await getSessionUserFromRequest(request);
+    if (!canUserAccessPlayback(user)) {
+      return NextResponse.json(
+        { error: 'Vui lòng đăng nhập tài khoản đã được Admin xác nhận để xem phim' },
+        { status: 401 }
+      );
+    }
     const body = (await request.json().catch(() => ({}))) as { embedUrl?: string };
     if (!body.embedUrl) {
       return NextResponse.json({ error: 'Thiếu embedUrl' }, { status: 400 });
