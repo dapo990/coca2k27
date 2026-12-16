@@ -1,4 +1,15 @@
 import { apiCache } from '@/lib/cache';
+import { parseVariantPlaylist } from '@/lib/hls';
+import { fetchWithRetry } from '@/lib/http';
+import {
+  parseQualityFromReleaseTitle,
+  parseQualityFromResolution,
+  parseQualityRank,
+  scoreMovieSourceRef,
+  sortSourceMatchesByBestQuality,
+} from '@/lib/qualityRank';
+import { assertSafeExternalUrl } from '@/lib/security';
+import { resolveEmbedToHls } from '@/lib/streamResolver';
 import type {
   CatalogFilters,
   MovieMetadata,
@@ -59,6 +70,7 @@ export function mergeUnifiedMovies(
   mergeDuplicates = true
 ): UnifiedMovie[] {
   const ordered = [...perSourceLists].sort((a, b) => a.source.priority - b.source.priority);
+  const priorityMap = new Map(ordered.map(({ source }) => [source.id, source.priority]));
 
   if (!mergeDuplicates) {
     const flat: UnifiedMovie[] = [];
@@ -144,16 +156,34 @@ export function mergeUnifiedMovies(
           existing.sources.push(sourceRef);
           if (!existing.posterUrl && item.posterUrl) existing.posterUrl = item.posterUrl;
           if (!existing.thumbUrl && item.thumbUrl) existing.thumbUrl = item.thumbUrl;
-          if (!existing.quality && item.quality) existing.quality = item.quality;
+          if (
+            item.quality &&
+            (!existing.quality ||
+              parseQualityRank(item.quality) > parseQualityRank(existing.quality))
+          ) {
+            existing.quality = item.quality;
+          }
 
-          // Prefer HLS-capable source as primary when existing is embed-only
+          // Prefer best-ranked quality & HLS-capable source as primary
           const currentPrimary = existing.sources.find(
             (s) => s.sourceId === existing.primarySourceId
           );
-          if (currentPrimary && !currentPrimary.supportsHls && source.supportsHls) {
+          if (
+            currentPrimary &&
+            scoreMovieSourceRef(sourceRef, source.priority) >
+              scoreMovieSourceRef(
+                currentPrimary,
+                priorityMap.get(currentPrimary.sourceId)
+              )
+          ) {
             existing.primarySourceId = source.id;
             existing.primarySlug = item.slug;
           }
+          existing.sources.sort(
+            (a, b) =>
+              scoreMovieSourceRef(b, priorityMap.get(b.sourceId)) -
+              scoreMovieSourceRef(a, priorityMap.get(a.sourceId))
+          );
         }
       } else {
         map.set(primaryKey, {
@@ -436,11 +466,86 @@ function findBestCandidate(
   return best?.item;
 }
 
+async function probeM3u8Playlist(
+  m3u8Url: string
+): Promise<{ quality?: string; bitrateKbps?: number }> {
+  const cacheKey = `probe-m3u8:${m3u8Url}`;
+  const cached = apiCache.get<{ quality?: string; bitrateKbps?: number }>(cacheKey);
+  if (cached) return cached;
+
+  const safeUrl = assertSafeExternalUrl(m3u8Url);
+  const res = await fetchWithRetry(safeUrl.toString(), {
+    timeoutMs: 2500,
+    headers: {
+      Referer: `${safeUrl.origin}/`,
+    },
+  });
+  if (!res.ok) return {};
+
+  const text = await res.text();
+  const parsed = parseVariantPlaylist(text, safeUrl.toString());
+  if (!parsed.isMaster || parsed.variants.length === 0) {
+    apiCache.set(cacheKey, {}, 600_000);
+    return {};
+  }
+
+  let best = parsed.variants[0];
+  let bestPixels = 0;
+  for (const v of parsed.variants) {
+    const resMatch = /(\d+)\s*[x×]\s*(\d+)/i.exec(v.resolution || '');
+    const pixels = resMatch ? Number(resMatch[1]) * Number(resMatch[2]) : 0;
+    if (pixels > bestPixels || (pixels === bestPixels && v.bandwidth > best.bandwidth)) {
+      best = v;
+      bestPixels = pixels;
+    }
+  }
+
+  const result = {
+    quality: parseQualityFromResolution(best.resolution),
+    bitrateKbps: best.bandwidth > 0 ? Math.round(best.bandwidth / 1000) : undefined,
+  };
+  apiCache.set(cacheKey, result, 600_000);
+  return result;
+}
+
+async function probeMatchStreamQuality(match: SourceDetailMatch): Promise<void> {
+  const ep = match.servers[0]?.episodes[0];
+  if (!ep) return;
+
+  try {
+    if (ep.linkM3u8) {
+      const probed = await probeM3u8Playlist(ep.linkM3u8);
+      if (probed.quality) match.quality = probed.quality;
+      if (probed.bitrateKbps) match.bitrateKbps = probed.bitrateKbps;
+      return;
+    }
+
+    if (ep.linkEmbed && (match.supportsHls || /vsmov/i.test(ep.linkEmbed))) {
+      const resolved = await resolveEmbedToHls(ep.linkEmbed, 3500);
+      const fromTitle = parseQualityFromReleaseTitle(resolved.title);
+      if (fromTitle) {
+        match.quality = fromTitle;
+      } else if (resolved.m3u8Url) {
+        const probed = await probeM3u8Playlist(resolved.m3u8Url);
+        if (probed.quality) match.quality = probed.quality;
+        if (probed.bitrateKbps) match.bitrateKbps = probed.bitrateKbps;
+      }
+    }
+  } catch {
+    // Ignore probe errors; fallback cleanly to source metadata
+  }
+}
+
 export async function fetchUnifiedDetail(
   sources: SourceConfig[],
   primarySourceId: string,
   primarySlug: string,
-  hints?: { title?: string; originName?: string; year?: number }
+  hints?: {
+    title?: string;
+    originName?: string;
+    year?: number;
+    probeStreamQuality?: boolean;
+  }
 ): Promise<UnifiedMovieDetail | null> {
   const active = [...sources]
     .filter((s) => s.enabled || s.id === primarySourceId)
@@ -453,7 +558,8 @@ export async function fetchUnifiedDetail(
 
   if (!primarySource) return null;
 
-  const cacheKey = `detail:${primarySource.id}:${primarySlug}:${active
+  const shouldProbe = hints?.probeStreamQuality !== false;
+  const cacheKey = `detail:${primarySource.id}:${primarySlug}:${shouldProbe ? 'probed' : 'meta'}:${active
     .map((s) => `${s.id}@${s.baseUrl}`)
     .join(',')}`;
   const cached = apiCache.get<UnifiedMovieDetail>(cacheKey);
@@ -498,6 +604,8 @@ export async function fetchUnifiedDetail(
               sourceName: src.name,
               slug: direct.movie.slug,
               supportsHls: src.supportsHls,
+              quality: direct.movie.quality,
+              lang: direct.movie.lang,
               servers: direct.servers,
               latencyMs: Date.now() - started,
             };
@@ -529,6 +637,8 @@ export async function fetchUnifiedDetail(
           sourceName: src.name,
           slug: matchedDetail.movie.slug,
           supportsHls: src.supportsHls,
+          quality: matchedDetail.movie.quality,
+          lang: matchedDetail.movie.lang,
           servers: matchedDetail.servers,
           latencyMs: Date.now() - started,
         };
@@ -545,6 +655,8 @@ export async function fetchUnifiedDetail(
       sourceName: primarySource.name,
       slug: primaryResult.movie.slug,
       supportsHls: primarySource.supportsHls,
+      quality: primaryResult.movie.quality,
+      lang: primaryResult.movie.lang,
       servers: primaryResult.servers,
       latencyMs: Date.now() - primaryStarted,
     });
@@ -560,9 +672,13 @@ export async function fetchUnifiedDetail(
     return null;
   }
 
-  // Sort matches by source priority
+  if (shouldProbe && matches.length > 0) {
+    await Promise.allSettled(matches.map((m) => probeMatchStreamQuality(m)));
+  }
+
+  // Sort matches by best quality + HLS capability + priority
   const priorityMap = new Map(active.map((s) => [s.id, s.priority]));
-  matches.sort((a, b) => (priorityMap.get(a.sourceId) ?? 99) - (priorityMap.get(b.sourceId) ?? 99));
+  const sortedMatches = sortSourceMatchesByBestQuality(matches, priorityMap);
 
   const fallbackMeta: MovieMetadata = {
     ...(primaryResult?.movie || {
@@ -578,6 +694,16 @@ export async function fetchUnifiedDetail(
       countries: [],
     }),
   };
+
+  for (const m of sortedMatches) {
+    if (
+      m.quality &&
+      (!fallbackMeta.quality ||
+        parseQualityRank(m.quality) > parseQualityRank(fallbackMeta.quality))
+    ) {
+      fallbackMeta.quality = m.quality;
+    }
+  }
 
   for (const secMeta of secondaryMetaList) {
     if (!fallbackMeta.imdbId && secMeta.imdbId) fallbackMeta.imdbId = secMeta.imdbId;
@@ -597,7 +723,7 @@ export async function fetchUnifiedDetail(
 
   const detail: UnifiedMovieDetail = {
     movie: fallbackMeta,
-    matches,
+    matches: sortedMatches,
     primarySourceId: primarySource.id,
     primarySlug,
   };

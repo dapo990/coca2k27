@@ -1,13 +1,14 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.6 committed & pushed to `origin/main` (`npm test` 52/52 pass, `npm run build` exit 0; live end-to-end verified on `http://localhost:3000` with `0` console errors across Netflix-style format purity, unreleased/trailer filtering, season diversity capping, cross-row dedup, Admin approval/CRUD, and logo reload; `.env.local` and `.data/` gitignored).
+- **Status**: v2.7c committed & pushed to `origin/main` (`npm test` 56/56 pass, `npm run build` exit 0; live end-to-end verified on `http://localhost:3000` with `0` console errors across uniform `190x380px` / `170x308px` card sizing, real `.m3u8` / BluRay release probing selecting `Phim4K · 1080p BluRay · HLS`, and highest HLS level default; `.env.local` and `.data/` gitignored).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`).
 - **Verified Commands**:
-  - `npm test` -> `52/52` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `56/56` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server running (`http://localhost:3000`); Vercel deploy ready (`coca2k27.vercel.app`)
 - **Key Entry Points**:
+  - `src/lib/qualityRank.ts`, `src/lib/streamResolver.ts`, `src/lib/sources/aggregator.ts`, `src/app/api/movie/route.ts`, `src/lib/types.ts`, `src/app/watch/[source]/[slug]/page.tsx`, `src/components/VideoPlayer.tsx` — Quality ranking + stream resolution/release-title parsers (`parseQualityRank`, `parseQualityFromResolution`, `parseQualityFromReleaseTitle`, `scoreMovieSourceRef`, `scoreSourceDetailMatch`, `sortSourceMatchesByBestQuality`, `pickBestSourceMatch`, `pickHighestHlsLevel`), parallel `.m3u8`/embed stream probing in `fetchUnifiedDetail` (`probeStreamQuality: !previewOnly`, cached 10 min via `apiCache`), default best-source auto-selection + `Tốt nhất` badge on Watch, and highest-resolution default `hls.startLevel`/`currentLevel`.
   - `src/lib/server/db.ts`, `src/lib/server/auth.ts`, `src/lib/server/publicSanitize.ts`, `src/app/api/auth/*`, `src/app/api/admin/{users,profile}/route.ts`, `src/app/api/settings/route.ts`, `src/app/api/user/data/route.ts`, `src/app/api/sources/global/route.ts` — Dual storage (`kvGetJson`/`kvSetJson`/`kvDelete` across Upstash Redis + local `.data/phimgop-db.json`), `HttpOnly` HMAC-SHA256 sessions, `pending`/`approved` public registration workflow, Admin user CRUD + self-profile override (`ADMIN_OVERRIDE_KEY`), global `SiteSettings` (`phimgop:global:settings` with `homeRowSort`: `random` | `imdb` | `year` | `name`), strict `canUserAccessPlayback` gate on `/api/movie`, `/api/resolve-stream`, and `/api/proxy/*`, and server-side RBAC stripping source names for non-admins.
   - `src/lib/homeDiscovery.ts`, `src/lib/sources/aggregator.ts`, `src/components/{AuthModal,AdminUsersDrawer,StoreProvider,Navbar,NetflixMovieRow,TopTrendingRail,SourcesDrawer,QuickViewModal,HoverTrailerOverlay}.tsx`, `src/app/{page,layout,browse/[category]/page,watch/[source]/[slug]/page,library/page}.tsx` — 39 Home sections (`top-imdb`, `oscar-winners`, `festival-awards`, `marvel-studios`, `dc-studios`, `studio-ghibli`, `disney-pixar`, `dreamworks`, `a24-studio`, `hong-kong`, `tvb-series`, `tv-shows`, countries/types, and all 20 `MOVIE_GENRES`), Netflix-grade format/release/short-special/season classifiers (`isSeriesMovie`, `isUnreleasedOrTrailer`, `isShortSpecial`, `limitSeriesSeasons`), `allocateUniqueHomeRows` with `±1`-year & season-alias dedup, `phim-bo`/`phim-le` purity, Admin 3-tab drawer, PhimGộp logo full reload, and Watch login-required gate.
   - `src/lib/searchSuggestions.ts`, `src/components/Navbar.tsx`, `src/app/search/page.tsx`, `src/app/globals.css` — Fixed-width Netflix desktop search box (`w-44..2xl:w-64`, 0px layout shift), native `::-webkit-search-cancel-button` hidden (single custom `X`), single unified search input on `/search` (page form `sm:hidden` + bidirectional Navbar URL sync), full-canvas live poster grid overlay (`top-16 bottom-0 z-[42]` outside `backdrop-blur-xl` header), and related search chips.
@@ -45,6 +46,30 @@
 ---
 
 ## Chronological Change Log
+
+### 2026-12-16 — v2.7c Uniform Netflix-Style Card Dimensions Across All Rows (Local Test)
+- **Files Touched**:
+  - `src/components/MovieCard.tsx`: Added `h-full w-full`, `data-movie-card="true"`, `shrink-0` poster container, and fixed `h-[96px] shrink-0 overflow-hidden` footer (`min-h-[1rem]` origin placeholder `'\u00A0'`) so 1-line and 2-line movie cards share the exact same height.
+  - `src/components/NetflixMovieRow.tsx`: Switched rail & skeleton flex containers to `items-stretch` and matched skeleton footprint (`aspect-[2/3]` + `h-[96px]`).
+  - `src/components/TopTrendingRail.tsx`: Replaced `flex-1` + fixed parent width (which shrank Rank #10 when `"10"` took 2 digits) with explicit `w-[122px] sm:w-[170px] shrink-0`, `min-w-[26px] sm:min-w-[42px] text-right` rank label, and fixed `h-[54px] shrink-0` footer.
+- **Why / Root Cause**: 1-line vs 2-line titles caused inconsistent card heights across `MovieCard` rows, and 2-digit Rank `"10"` squeezed `flex-1` card #10 in `TopTrendingRail`.
+- **Verification**: `npm test` (`56/56` pass), `npm run build` (exit 0), and live `boundingBox()` E2E on `http://localhost:3000` (`1280x800`, `0` console errors): all `62` measured `NetflixMovieRow` cards measured `190x380px` (`0px` diff) and all `10` `TopTrendingRail` cards (`#1`–`#10`) measured `170x308px` (`0px` diff).
+
+### 2026-12-16 — v2.7b Real HLS Stream Resolution & Release Title Probing (Local Test)
+- **Files Touched**:
+  - `src/lib/streamResolver.ts`, `tests/v14-fixes.test.ts`: Added `<title>` / `og:title` extraction (`title` field on `ResolvedStreamResult`) inside `parseVsmovEmbedHtml` and configurable `timeoutMs` on `resolveEmbedToHls`.
+  - `src/lib/qualityRank.ts`, `src/lib/types.ts`, `tests/aggregator.test.ts`: Added `bitrateKbps` on `SourceDetailMatch`, BluRay/IMAX/REMUX tiers (`4K BluRay`=105, `1080p BluRay`=85, `720p BluRay`=70) in `parseQualityRank`, cinemascope-aware `parseQualityFromResolution`, and filename parser `parseQualityFromReleaseTitle`; added unit tests.
+  - `src/lib/sources/aggregator.ts`, `src/app/api/movie/route.ts`: Added cached parallel `probeMatchStreamQuality` / `probeM3u8Playlist` in `fetchUnifiedDetail` (`probeStreamQuality: !previewOnly`) to measure actual `#EXT-X-STREAM-INF` width/height/bitrate and VSMov release titles before ranking matches.
+- **Why / Root Cause**: Upstream API `quality` tags can mislabel real stream fidelity (e.g. *Oppenheimer* KKPhim reported `"HD"` while serving a `1280x536` `720p` stream vs Phim4K serving `IMAX 1080p BluRay`).
+- **Verification**: `npm test` (`56/56` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000` (`0` console errors; both `/watch/kkphim/oppenheimer?...` and `/watch/nguonc/ho-den-tu-than?...` auto-selected `Phim4K Tốt nhất 1080p BluRay · HLS` `<video>`, ahead of `KKPhim` `720p`/`1080p` and `NguonC` `HD`).
+
+### 2026-12-16 — v2.7 Default Best-Quality Source & Highest HLS Resolution (Local Test)
+- **Files Touched**:
+  - `src/lib/qualityRank.ts`, `tests/aggregator.test.ts`: Created `parseQualityRank` (`4K > 2K > FHD/1080p > HD/720p > unknown > SD > CAM/HDTS > Trailer`), `scoreMovieSourceRef`, `scoreSourceDetailMatch`, `sortSourceMatchesByBestQuality`, `pickBestSourceMatch`, and `pickHighestHlsLevel`; added unit tests.
+  - `src/lib/types.ts`, `src/lib/sources/aggregator.ts`: Added `quality` and `lang` to `SourceDetailMatch`; updated `mergeUnifiedMovies` and `fetchUnifiedDetail` to sort sources by best quality + HLS + priority and upgrade merged `quality`.
+  - `src/app/watch/[source]/[slug]/page.tsx`, `src/components/VideoPlayer.tsx`: Defaulted initial Watch source via `pickBestSourceMatch` (even when opening a lower-quality source URL), showed quality & `Tốt nhất` badges on source buttons, and defaulted multi-variant HLS playback (`MANIFEST_PARSED`) to `pickHighestHlsLevel(hls.levels)`.
+- **Why / Root Cause**: Catalog merging and Watch detail sorted solely by static `source.priority` and blindly picked `primarySourceId` from URL, while `hls.js` started on default ABR level rather than highest resolution.
+- **Verification**: `npm test` (`55/55` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000` (`/watch/nguonc/ho-den-tu-than?...` auto-selected `KKPhim Tốt nhất FHD · HLS` `<video>`, `0` embed iframes, manual switch to `Phim4K` worked cleanly, `0` console errors).
 
 ### 2026-12-16 — v2.6 Netflix-Grade Format Purity, Release Filtering & Season Diversity Across Home Rows (Local Test)
 - **Files Touched**:

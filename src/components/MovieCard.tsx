@@ -46,12 +46,13 @@ export function MovieCard({
   return (
     <Link
       href={href}
+      data-movie-card="true"
       onMouseEnter={() => onHoverStart?.(movie)}
       onMouseLeave={() => onHoverEnd?.(movie)}
       onClick={() => onHoverEnd?.(movie)}
-      className="group relative flex flex-col overflow-hidden rounded-xl border border-cinema-border/70 bg-cinema-surface transition-all duration-200 hover:-translate-y-1 hover:border-cinema-gold/60 hover:shadow-xl hover:shadow-black/40"
+      className="group relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-cinema-border/70 bg-cinema-surface transition-all duration-200 hover:-translate-y-1 hover:border-cinema-gold/60 hover:shadow-xl hover:shadow-black/40"
     >
-      <div className="relative aspect-[2/3] w-full overflow-hidden bg-cinema-elevated">
+      <div className="relative aspect-[2/3] w-full shrink-0 overflow-hidden bg-cinema-elevated">
         {poster ? (
           <img
             src={poster}
@@ -143,16 +144,16 @@ export function MovieCard({
         )}
       </div>
 
-      <div className="flex flex-1 flex-col justify-between p-2.5">
+      <div className="flex h-[96px] shrink-0 flex-col justify-between overflow-hidden p-2.5">
         <div>
           <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-cinema-text group-hover:text-cinema-gold transition-colors">
             {movie.name}
           </h3>
-          <p className="mt-0.5 line-clamp-1 text-xs text-cinema-muted">
-            {movie.originName}
+          <p className="mt-0.5 line-clamp-1 min-h-[1rem] text-xs text-cinema-muted">
+            {movie.originName || '\u00A0'}
           </p>
         </div>
-        <div className="mt-2 flex items-center justify-between text-[11px] text-cinema-muted">
+        <div className="mt-auto flex items-center justify-between pt-1.5 text-[11px] text-cinema-muted">
           <span className="font-mono">{movie.year || '—'}</span>
           {isAdmin && movie.sources.length > 1 && (
             <span className="text-cinema-gold font-medium">

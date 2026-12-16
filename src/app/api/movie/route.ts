@@ -79,6 +79,7 @@ export async function POST(request: NextRequest) {
       title: body.title,
       originName: body.originName,
       year: body.year,
+      probeStreamQuality: !previewOnly,
     });
 
     if (!detail) {

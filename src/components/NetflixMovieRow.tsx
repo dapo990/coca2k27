@@ -135,12 +135,15 @@ export function NetflixMovieRow({
       </div>
 
       {showSkeleton ? (
-        <div className="no-scrollbar flex gap-3 overflow-x-auto pb-2 pt-1">
+        <div className="no-scrollbar flex items-stretch gap-3 overflow-x-auto pb-2 pt-1">
           {Array.from({ length: 7 }).map((_, i) => (
             <div
               key={i}
-              className="aspect-[2/3] w-[138px] sm:w-[175px] md:w-[190px] shrink-0 animate-pulse rounded-xl bg-cinema-surface"
-            />
+              className="w-[138px] sm:w-[175px] md:w-[190px] shrink-0 overflow-hidden rounded-xl border border-cinema-border/40 bg-cinema-surface animate-pulse"
+            >
+              <div className="aspect-[2/3] w-full bg-cinema-elevated/80" />
+              <div className="h-[96px] p-2.5" />
+            </div>
           ))}
         </div>
       ) : items.length === 0 ? (
@@ -150,7 +153,7 @@ export function NetflixMovieRow({
       ) : (
         <div
           ref={railRef}
-          className="no-scrollbar flex gap-3 overflow-x-auto pb-2 pt-1 snap-x snap-mandatory"
+          className="no-scrollbar flex items-stretch gap-3 overflow-x-auto pb-2 pt-1 snap-x snap-mandatory"
         >
           {items.map((movie) => (
             <div

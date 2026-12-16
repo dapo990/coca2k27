@@ -83,16 +83,19 @@ export function TopTrendingRail({
               onMouseEnter={() => onMovieHoverStart?.(movie)}
               onMouseLeave={() => onMovieHoverEnd?.(movie)}
               onClick={() => onMovieHoverEnd?.(movie)}
-              className="group relative flex w-[156px] sm:w-[210px] shrink-0 snap-start items-end gap-1.5"
+              className="group relative flex shrink-0 snap-start items-end gap-1.5"
             >
               <span
                 aria-hidden="true"
-                className="select-none font-mono text-4xl sm:text-6xl font-black leading-none tracking-tighter text-transparent bg-clip-text bg-gradient-to-b from-cinema-gold via-cinema-gold/70 to-cinema-surface/20 pr-0.5"
+                className="min-w-[26px] sm:min-w-[42px] shrink-0 select-none text-right font-mono text-4xl sm:text-6xl font-black leading-none tracking-tighter text-transparent bg-clip-text bg-gradient-to-b from-cinema-gold via-cinema-gold/70 to-cinema-surface/20 pr-0.5"
               >
                 {rank}
               </span>
 
-              <div className="relative flex-1 overflow-hidden rounded-xl border border-cinema-border/80 bg-cinema-surface transition-all duration-200 group-hover:-translate-y-1 group-hover:border-cinema-gold/60">
+              <div
+                data-movie-card="true"
+                className="relative flex w-[122px] sm:w-[170px] shrink-0 flex-col overflow-hidden rounded-xl border border-cinema-border/80 bg-cinema-surface transition-all duration-200 group-hover:-translate-y-1 group-hover:border-cinema-gold/60"
+              >
                 <Link href={href} className="block">
                   <div className="relative aspect-[2/3] w-full overflow-hidden bg-cinema-elevated">
                     {poster && (
@@ -172,7 +175,7 @@ export function TopTrendingRail({
                   <Info className="h-3.5 w-3.5" />
                 </button>
 
-                <Link href={href} className="block p-2">
+                <Link href={href} className="flex h-[54px] shrink-0 flex-col justify-between p-2">
                   <h3 className="line-clamp-1 text-xs font-semibold text-cinema-text group-hover:text-cinema-gold">
                     {movie.name}
                   </h3>

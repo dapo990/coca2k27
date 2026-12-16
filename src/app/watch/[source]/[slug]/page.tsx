@@ -19,6 +19,7 @@ import { ImdbBadge } from '@/components/ImdbBadge';
 import { PlaylistMenu } from '@/components/PlaylistMenu';
 import { useStore } from '@/components/StoreProvider';
 import { VideoPlayer } from '@/components/VideoPlayer';
+import { pickBestSourceMatch } from '@/lib/qualityRank';
 import { buildCanonicalKey } from '@/lib/sources/aggregator';
 import { normalizeEpisodeWatchKey } from '@/lib/watchUtils';
 import type { EpisodeItem, SourceDetailMatch, UnifiedMovieDetail } from '@/lib/types';
@@ -136,22 +137,24 @@ export default function WatchPage({
         if (cancelled) return;
         setDetail(data);
 
-        // Prefer primarySourceId if it has servers, else first HLS-capable match
+        const cKey = buildCanonicalKey({
+          name: data.movie.name,
+          originName: data.movie.originName,
+          year: data.movie.year,
+        });
+        const saved = history.find((h) => h.canonicalKey === cKey || h.slug === slug);
+        const targetEpSlug = requestedEp || saved?.episodeSlug || null;
+
+        // Default to the best-quality playable source match (quality + HLS + requested episode)
         const initialMatch =
-          data.matches.find((m) => m.sourceId === primarySourceId && m.servers.length > 0) ||
-          data.matches.find((m) => m.supportsHls && m.servers.length > 0) ||
+          pickBestSourceMatch(data.matches, { targetEpSlug }) ||
+          data.matches.find((m) => m.servers.length > 0) ||
           data.matches[0];
 
         if (initialMatch) {
           setActiveSourceId(initialMatch.sourceId);
           setActiveServerIdx(0);
           const firstServer = initialMatch.servers[0];
-          const cKey = buildCanonicalKey({
-            name: data.movie.name,
-            originName: data.movie.originName,
-            year: data.movie.year,
-          });
-          const saved = history.find((h) => h.canonicalKey === cKey || h.slug === slug);
 
           const chosenEp =
             (requestedEp &&
@@ -557,12 +560,16 @@ export default function WatchPage({
         <div className="flex flex-wrap gap-2">
           {detail.matches.map((match, idx) => {
             const isSelected = match.sourceId === activeMatch?.sourceId;
+            const isBestSource = idx === 0;
             const epCount = match.servers[0]?.episodes.length || 0;
             const hasHls = match.servers.some((s) => s.episodes.some((e) => Boolean(e.linkM3u8)));
             return (
               <button
                 key={match.sourceId}
                 type="button"
+                data-active-source={isSelected ? 'true' : 'false'}
+                data-best-source={isBestSource ? 'true' : 'false'}
+                data-source-quality={match.quality || ''}
                 onClick={() => handleSwitchSource(match)}
                 className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all ${
                   isSelected
@@ -571,6 +578,17 @@ export default function WatchPage({
                 }`}
               >
                 <span>{getMatchLabel(match, idx)}</span>
+                {isBestSource && detail.matches.length > 1 && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                      isSelected
+                        ? 'bg-cinema-bg text-cinema-gold'
+                        : 'bg-emerald-500/20 text-emerald-300'
+                    }`}
+                  >
+                    Tốt nhất
+                  </span>
+                )}
                 <span
                   className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
                     isSelected
@@ -580,6 +598,7 @@ export default function WatchPage({
                       : 'bg-cinema-bg text-cinema-muted'
                   }`}
                 >
+                  {match.quality ? `${match.quality} · ` : ''}
                   {match.supportsHls || hasHls ? 'HLS' : 'Embed'} · {epCount} tập
                 </span>
               </button>

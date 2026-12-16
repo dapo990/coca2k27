@@ -23,6 +23,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { pickHighestHlsLevel } from '@/lib/qualityRank';
 import { shiftVttTimestamps, srtToVtt } from '@/lib/subtitles';
 import { shouldTriggerOutroSkip } from '@/lib/watchUtils';
 import { useStore } from './StoreProvider';
@@ -290,6 +291,12 @@ export function VideoPlayer({
           label: lvl.height ? `${lvl.height}p` : `${Math.round(lvl.bitrate / 1000)}kbps`,
         }));
         setLevels(parsedLevels);
+        const bestIdx = pickHighestHlsLevel(hls.levels);
+        if (bestIdx >= 0 && parsedLevels.length > 1) {
+          hls.startLevel = bestIdx;
+          hls.currentLevel = bestIdx;
+          setCurrentLevel(bestIdx);
+        }
         tryApplyInitialSeek();
         video.play().catch(() => {
           // Autoplay may be blocked by browser policy until user interacts

@@ -11,6 +11,7 @@ export interface ResolvedSubtitle {
 export interface ResolvedStreamResult {
   m3u8Url: string | null;
   subtitles: ResolvedSubtitle[];
+  title?: string;
 }
 
 export function parseVsmovEmbedHtml(html: string, embedUrl: string): ResolvedStreamResult {
@@ -73,10 +74,18 @@ export function parseVsmovEmbedHtml(html: string, embedUrl: string): ResolvedStr
     }
   }
 
-  return { m3u8Url, subtitles };
+  const titleMatch =
+    /<title>([^<]+)<\/title>/i.exec(html) ||
+    /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i.exec(html);
+  const title = titleMatch?.[1]?.replace(/\s+/g, ' ').trim() || undefined;
+
+  return { m3u8Url, subtitles, title };
 }
 
-export async function resolveEmbedToHls(embedUrl: string): Promise<ResolvedStreamResult> {
+export async function resolveEmbedToHls(
+  embedUrl: string,
+  timeoutMs = 8000
+): Promise<ResolvedStreamResult> {
   const parsed = assertSafeExternalUrl(embedUrl);
   const cacheKey = `resolve-stream:${parsed.toString()}`;
   const cached = apiCache.get<ResolvedStreamResult>(cacheKey);
@@ -86,7 +95,7 @@ export async function resolveEmbedToHls(embedUrl: string): Promise<ResolvedStrea
   const referer = isVsmov ? 'https://vsmov.com/' : `${parsed.origin}/`;
 
   const response = await fetchWithRetry(parsed.toString(), {
-    timeoutMs: 8000,
+    timeoutMs,
     headers: {
       Referer: referer,
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',

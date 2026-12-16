@@ -90,6 +90,9 @@ export interface SourceDetailMatch {
   sourceName: string;
   slug: string;
   supportsHls: boolean;
+  quality?: string;
+  lang?: string;
+  bitrateKbps?: number;
   servers: EpisodeServer[];
   latencyMs: number;
   error?: string;

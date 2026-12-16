@@ -64,6 +64,7 @@ test('parseVsmovEmbedHtml extracts unsigned/signed m3u8 and subtitles', () => {
   );
 
   const htmlSigned = `
+    <title>(Thuyet Minh - Sub Viet) Oppenheimer 2023 ViE IMAX 1080p.BluRay.DTS.x264-WiKi.mkv [Vietsub]</title>
     <script>
       const playerOptions = {
         subtitles: [],
@@ -78,4 +79,8 @@ test('parseVsmovEmbedHtml extracts unsigned/signed m3u8 and subtitles', () => {
     'https://v9.streamvsmov.com/video/abc-1234567890123456'
   );
   assert.equal(res2.m3u8Url, 'https://v9.streamvsmov.com/stream/abc/master.m3u8?token=xyz');
+  assert.equal(
+    res2.title,
+    '(Thuyet Minh - Sub Viet) Oppenheimer 2023 ViE IMAX 1080p.BluRay.DTS.x264-WiKi.mkv [Vietsub]'
+  );
 });
