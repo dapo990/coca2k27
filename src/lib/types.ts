@@ -208,6 +208,28 @@ export interface ShowSkipRule {
 
 export type ShowSkipConfigMap = Record<string, ShowSkipRule>;
 
+export type UserRole = 'admin' | 'user';
+
+export type StorageBackendMode = 'redis' | 'file' | 'ephemeral';
+
+export interface PublicUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  createdAt: number;
+}
+
+export interface UserCloudData {
+  history: WatchHistoryEntry[];
+  favorites: FavoriteEntry[];
+  watchedEpisodes: WatchedEpisodesMap;
+  playlists: UserPlaylist[];
+  skipConfig: ShowSkipConfigMap;
+  prefs: PlayerPrefs;
+  updatedAt: number;
+}
+
 export interface BackupPayloadV1 {
   version: 1;
   exportedAt: string;

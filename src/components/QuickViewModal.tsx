@@ -15,6 +15,7 @@ export function QuickViewModal() {
   const {
     quickViewMovie,
     closeQuickView,
+    isAdmin,
     sources,
     isFavorite,
     toggleFavorite,
@@ -228,24 +229,26 @@ export function QuickViewModal() {
             </div>
           ) : detail ? (
             <div className="space-y-3 border-t border-cinema-border/60 pt-3 text-xs">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-cinema-muted">
-                  <Layers className="h-3.5 w-3.5 text-cinema-gold" />
-                  Nguồn khả dụng:
-                </span>
-                {detail.matches.map((m) => (
-                  <span
-                    key={m.sourceId}
-                    className={`rounded-md px-2 py-0.5 font-medium ${
-                      m.supportsHls
-                        ? 'bg-cinema-gold/15 text-cinema-gold'
-                        : 'bg-cinema-bg text-cinema-text'
-                    }`}
-                  >
-                    {m.sourceName} ({m.servers[0]?.episodes.length || 0} tập)
+              {isAdmin && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-cinema-muted">
+                    <Layers className="h-3.5 w-3.5 text-cinema-gold" />
+                    Nguồn khả dụng:
                   </span>
-                ))}
-              </div>
+                  {detail.matches.map((m) => (
+                    <span
+                      key={m.sourceId}
+                      className={`rounded-md px-2 py-0.5 font-medium ${
+                        m.supportsHls
+                          ? 'bg-cinema-gold/15 text-cinema-gold'
+                          : 'bg-cinema-bg text-cinema-text'
+                      }`}
+                    >
+                      {m.sourceName} ({m.servers[0]?.episodes.length || 0} tập)
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {detail.movie.categories.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">

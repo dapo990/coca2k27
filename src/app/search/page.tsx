@@ -12,7 +12,7 @@ function SearchContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get('q') || '';
-  const { hydrated, sources } = useStore();
+  const { hydrated, isAdmin, sources } = useStore();
 
   const [inputValue, setInputValue] = useState(initialQuery);
   const [activeKeyword, setActiveKeyword] = useState(initialQuery);
@@ -189,51 +189,53 @@ function SearchContent() {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cinema-border bg-cinema-surface/70 px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSelectedSourceFilter('all')}
-              className={`rounded-lg px-2.5 py-1 font-semibold ${
-                selectedSourceFilter === 'all'
-                  ? 'bg-cinema-gold text-cinema-bg'
-                  : 'bg-cinema-bg text-cinema-muted hover:text-cinema-text'
-              }`}
-            >
-              Tất cả ({results.length})
-            </button>
-            {statuses.map((st) => (
+        {isAdmin && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cinema-border bg-cinema-surface/70 px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                key={st.sourceId}
                 type="button"
-                onClick={() => setSelectedSourceFilter(st.sourceId)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium ${
-                  selectedSourceFilter === st.sourceId
-                    ? 'bg-cinema-gold text-cinema-bg font-semibold'
+                onClick={() => setSelectedSourceFilter('all')}
+                className={`rounded-lg px-2.5 py-1 font-semibold ${
+                  selectedSourceFilter === 'all'
+                    ? 'bg-cinema-gold text-cinema-bg'
                     : 'bg-cinema-bg text-cinema-muted hover:text-cinema-text'
                 }`}
               >
-                <span>{st.sourceName}</span>
-                <span className="font-mono text-[11px]">
-                  {st.ok ? `${st.count} · ${st.latencyMs}ms` : 'Lỗi'}
-                </span>
+                Tất cả ({results.length})
               </button>
-            ))}
-          </div>
+              {statuses.map((st) => (
+                <button
+                  key={st.sourceId}
+                  type="button"
+                  onClick={() => setSelectedSourceFilter(st.sourceId)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium ${
+                    selectedSourceFilter === st.sourceId
+                      ? 'bg-cinema-gold text-cinema-bg font-semibold'
+                      : 'bg-cinema-bg text-cinema-muted hover:text-cinema-text'
+                  }`}
+                >
+                  <span>{st.sourceName}</span>
+                  <span className="font-mono text-[11px]">
+                    {st.ok ? `${st.count} · ${st.latencyMs}ms` : 'Lỗi'}
+                  </span>
+                </button>
+              ))}
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setMergeDuplicates((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 font-medium ${
-              mergeDuplicates
-                ? 'border-cinema-gold/50 bg-cinema-gold/10 text-cinema-gold'
-                : 'border-cinema-border bg-cinema-bg text-cinema-muted'
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5" />
-            <span>{mergeDuplicates ? 'Đang gộp phim trùng' : 'Đang tách theo nguồn'}</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setMergeDuplicates((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 font-medium ${
+                mergeDuplicates
+                  ? 'border-cinema-gold/50 bg-cinema-gold/10 text-cinema-gold'
+                  : 'border-cinema-border bg-cinema-bg text-cinema-muted'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>{mergeDuplicates ? 'Đang gộp phim trùng' : 'Đang tách theo nguồn'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {loading && displayedResults.length === 0 ? (
@@ -247,11 +249,11 @@ function SearchContent() {
         </div>
       ) : activeKeyword.trim().length < 2 ? (
         <div className="rounded-2xl border border-cinema-border bg-cinema-surface/50 p-10 text-center text-sm text-cinema-muted">
-          Nhập từ khóa hoặc bấm gợi ý phía trên để tìm đồng thời trên KKPhim, Phim4K, NguonC và các nguồn của bạn.
+          Nhập từ khóa hoặc bấm gợi ý phía trên để tìm nhanh bộ phim bạn yêu thích.
         </div>
       ) : displayedResults.length === 0 ? (
         <div className="rounded-2xl border border-cinema-border bg-cinema-surface/50 p-10 text-center text-sm text-cinema-muted">
-          Không tìm thấy phim phù hợp cho &ldquo;{activeKeyword}&rdquo;. Thử từ khóa ngắn hơn hoặc bật thêm nguồn trong mục Nguồn phim.
+          Không tìm thấy phim phù hợp cho &ldquo;{activeKeyword}&rdquo;. Hãy thử từ khóa ngắn hoặc khác hơn.
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">

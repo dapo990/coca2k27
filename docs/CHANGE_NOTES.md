@@ -1,13 +1,15 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.1c built (`npm test` 41/41 pass, `npm run build` exit 0), live end-to-end verified on `1280x800` + `1024x768` + Mobile (`390x844`), and pushed to `https://github.com/dapo990/coca2k27` (`main`, auto-deploying to `https://coca2k27.vercel.app/`); local PC server stopped.
+- **Status**: v2.2c built (`npm test` 45/45 pass, `npm run build` exit 0), live end-to-end verified on `http://localhost:3000`, and pushed to `https://github.com/dapo990/coca2k27` (`main`, auto-deploying to `https://coca2k27.vercel.app/`); local server running on `http://localhost:3000` (`.env.local` and `.data/` gitignored).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`).
 - **Verified Commands**:
-  - `npm test` -> `41/41` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `45/45` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
-  - `npm run dev` / `npm run start` -> Local & deploy-ready (Vercel-compatible `coca2k7` / `coca2k27`)
+  - `npm run start -- -p 3000` -> Local production server running (`http://localhost:3000`); Vercel deploy ready (`coca2k27.vercel.app`)
 - **Key Entry Points**:
+  - `src/lib/server/db.ts`, `src/lib/server/auth.ts`, `src/lib/server/publicSanitize.ts`, `src/app/api/auth/*`, `src/app/api/user/data/route.ts`, `src/app/api/sources/global/route.ts` — Dual storage (Upstash/Vercel KV REST on Vercel + local `.data/phimgop-db.json`), `scryptSync` + `HttpOnly` HMAC-SHA256 `phimgop_session` cookie, public registration locked strictly to `role: 'user'`, sole owner Admin verified strictly via `ADMIN_USERNAME` + `ADMIN_PASSWORD`/`ADMIN_PASSWORD_HASH` env vars, and server-side RBAC stripping source names/statuses (`Server 1/2/3`) for non-admins.
+  - `src/components/AuthModal.tsx`, `src/components/StoreProvider.tsx`, `src/components/Navbar.tsx`, `src/components/SourcesDrawer.tsx`, `src/app/library/page.tsx` — Login/register modal (`minLength=1` on login for `@dm1n`), pre-logout flush + clean local wipe + `reloadToHome()` full document load straight to `/` on auth changes, Admin-only `Nguồn` button + drawer, and inline `Thư viện` backup/sync.
   - `src/lib/searchSuggestions.ts`, `src/components/Navbar.tsx`, `src/app/search/page.tsx`, `src/app/globals.css` — Fixed-width Netflix desktop search box (`w-44..2xl:w-64`, 0px layout shift), native `::-webkit-search-cancel-button` hidden (single custom `X`), single unified search input on `/search` (page form `sm:hidden` + bidirectional Navbar URL sync), full-canvas live poster grid overlay (`top-16 bottom-0 z-[42]` outside `backdrop-blur-xl` header), and related search chips.
   - `src/lib/ratings.ts`, `src/components/ImdbBadge.tsx` — IMDb/TMDB score extraction (`parseRatingScore`, `normalizeImdbId`, `resolveDisplayRating`), merged across `ophimAdapter.ts`, `vsmovAdapter.ts`, `nguoncAdapter.ts`, and `aggregator.ts`, rendered on cards, Top 10, Hero, Hover Trailer, QuickView, and Watch (`imdb.com` link).
   - `src/components/MobileBottomNav.tsx`, `src/components/Navbar.tsx`, `src/app/layout.tsx`, `src/app/globals.css` — Mobile browser optimization: `viewportFit: 'cover'`, fixed bottom 5-tab bar (`lg:hidden`), expandable mobile search (`text-base` 16px anti-iOS-zoom), `pb-safe`, touch-only hover guard, mobile bottom-sheet `QuickViewModal`, and 2.5-card peek `NetflixMovieRow`.
@@ -21,6 +23,11 @@
   - `src/components/VideoPlayer.tsx` & `src/app/watch/[source]/[slug]/page.tsx` — Stable HLS player (pause-safe via refs), auto Phim4K HLS + VTT attachment, Intro/Outro skip, watched episode tracking, and Embed toolbar + 1-click HLS switch banner.
   - `src/components/PlaylistMenu.tsx` & `src/app/library/page.tsx` — Custom playlists popover + Library tabs.
 - **Critical Technical Invariants**:
+  - Public `/api/auth/register` MUST NEVER grant `'admin'` or allow registering reserved `admin` / `ADMIN_USERNAME` (`409`); sole Admin MUST authenticate only via env (`ADMIN_USERNAME` + `ADMIN_PASSWORD`/`ADMIN_PASSWORD_HASH`) checked with `constantTimeStringEqual` / `verifyPassword`.
+  - `.env.local` and `.data/` MUST remain in `.gitignore` and NEVER be committed to GitHub.
+  - All source-returning API routes (`/api/catalog`, `/api/search`, `/api/movie`, `/api/sources/global`, `/api/sources/health`) MUST enforce server-side `getSessionUserFromRequest` RBAC so guests and regular users never receive real source names, source URLs, or `sourceStatuses`.
+  - `WatchPage` `/api/movie` `useEffect` MUST depend on `[hydrated, primarySourceId, slug, isAdmin]` so login/logout immediately toggles real source names vs `Server 1/2/3`.
+  - `StoreProvider.tsx` MUST flush pending user cloud data before calling `POST /api/auth/logout`, wipe personal `localStorage` keys (`history`, `favorites`, `watchedMap`, `playlists`, `skipConfig`, `sources`) on logout, and call `reloadToHome()` (full page load to `/`) after `login`, `register`, and `logout`.
   - `VideoPlayer.tsx` HLS setup `useEffect` MUST depend ONLY on `[resolvingStream, mode, activeM3u8, prefs.proxyHls, prefs.stripAds]` so pausing/seeking/progress updates never reload `hls.js`.
   - `/api/proxy/segment` MUST run `stripDisguisedTsHeader` so VSMov's 498-byte fake PNG headers are stripped to valid `video/mp2t` (`0x47`).
   - `HeroBanner.tsx` idle background trailer MUST start muted (`mute=1`, `enablejsapi=1`) so browser autoplay policies never block it, and toggle mute via YouTube `postMessage` without reloading the iframe.
@@ -30,11 +37,45 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Vercel automatically builds & serves the latest commit on `https://coca2k27.vercel.app/`. Run `npm run dev` / `npm run start` whenever further local changes are needed.
+  - On Vercel (`coca2k27.vercel.app`), connect Storage (Upstash Redis) and add `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME`, `AUTH_SECRET` in Project Settings -> Environment Variables, then Redeploy. Local dev server remains available via `npm run dev` / `npm run start -- -p 3000`.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-16 — v2.2c Redirect & Full Reload Straight to Home (`/`) on Auth Changes (Local Test)
+- **Files Touched**:
+  - `src/components/StoreProvider.tsx`: Added `reloadToHome()` (`window.location.reload()` when already on clean `/`, `window.location.assign('/')` from any other route or query) and called it at the end of `login`, `register`, and `logout`.
+- **Why / Root Cause**: User requested that logging in or logging out reloads and lands directly on the home page (`/`). Left uncommitted locally for testing.
+- **Verification**:
+  - `npm test`: `45/45` passed; `npm run build`: exited `0`.
+  - Live Browser E2E on `http://localhost:3000`:
+    - Registered `khach_home_2` from `/library` -> full document load to `http://localhost:3000/`; logged out from `/library` -> full document load to `/`.
+    - Logged in `admin` / `@dm1n` from `/browse/phim-bo` -> full document load to `/` (`Admin ADMIN` + `Nguồn 3/4`); logged out from `/search?q=conan` -> full document load to `/` (`0` console errors); cleaned `.data/phimgop-db.json`.
+
+### 2026-12-16 — v2.2b Full Page Reload & Clean State Reset on Login/Logout (Local Test)
+- **Files Touched**:
+  - `src/components/StoreProvider.tsx`: Added `latestDataRef` + immediate pre-logout `PUT /api/user/data` flush (and immediate guest-merge `PUT` on login if local items exist), cleared personal React state and `localStorage` (`history`, `favorites`, `watchedMap`, `playlists`, `skipConfig`, `sources`) on logout, and triggered `window.location.reload()` on every `login`, `register`, and `logout`.
+- **Why / Root Cause**: User requested automatic full-page reload on regular/admin login & logout; flushing before logout prevents losing actions made within the 600ms auto-sync debounce, and clearing local personal state on logout guarantees accounts never leak history/favorites into guest or another account. Left uncommitted locally for testing.
+- **Verification**:
+  - `npm test`: `45/45` passed; `npm run build`: exited `0`.
+  - Live Browser E2E on `http://localhost:3000`:
+    - Verified real full-page HTML `200` reloads after register (`khach_reload`), instant-favorite + logout, re-login (`khach_reload` -> restored `Yêu thích (1)` cleanly), Admin login (`admin/@dm1n` -> `Admin ADMIN` + `Nguồn 3/4`), and final logout (`0` favorites, `0` console errors); cleaned `.data/phimgop-db.json` afterwards.
+
+### 2026-12-16 — v2.2 Accounts, History Sync & Sole Env-Configured Admin RBAC (Local Test)
+- **Files Touched**:
+  - `.gitignore`, `.env.local` (local-only, gitignored), `README.md`: Ignored `.data/` & `.env.local`; stored sole owner Admin credentials (`ADMIN_USERNAME=admin`, `ADMIN_PASSWORD="@dm1n"`, `ADMIN_DISPLAY_NAME=Admin`, random `AUTH_SECRET`) locally and documented Vercel Upstash Redis + env setup.
+  - `src/lib/types.ts`, `src/lib/server/db.ts`, `src/lib/server/auth.ts`, `src/lib/server/publicSanitize.ts`: Implemented dual storage (Upstash/Vercel KV REST + atomic `.data/phimgop-db.json` + `/tmp` fallback), `scryptSync` + `HttpOnly` HMAC-SHA256 sessions, locked `determineNewUserRole`/`toPublicUser` strictly to `'user'`, added `verifyAdminLogin`/`isReservedAdminUsername` (`ADMIN_OWNER_ID = 'usr_admin_owner'`), and added `Server 1/2/3` public sanitization.
+  - `src/app/api/auth/{register,login,logout,me}/route.ts`, `src/app/api/user/data/route.ts`, `src/app/api/sources/{global,health}/route.ts`, `src/app/api/{catalog,search,movie}/route.ts`: Implemented auth & cloud sync endpoints, enforced `403` on Admin source APIs for non-admins, blocked registering `admin` (`409`), and stripped source metadata server-side for guests/users.
+  - `src/components/{StoreProvider,AuthModal,Navbar,SourcesDrawer,MovieCard,TopTrendingRail,HeroBanner,HoverTrailerOverlay,QuickViewModal}.tsx`, `src/app/{layout,page,search/page,browse/[category]/page,library/page,watch/[source]/[slug]/page}.tsx`: Added login/register modal (`minLength=1` on login), debounced cloud sync, Admin-only source UI, compact single-line Admin Navbar (`<= 1248px` at `1280x800` & `<= 1000px` at `1024x768`), and live `/watch` refetch on `isAdmin` change.
+  - `tests/v22-auth-rbac.test.ts`: Added tests for password hashing, HMAC sessions, locked `'user'` registration, reserved `admin` username rejection, env-only Admin login (plain & hashed), and public source sanitization (`45` total tests).
+- **Why / Root Cause**: User requested login/registration to sync watch history across devices while hiding and restricting movie source visibility/editing exclusively to the owner's sole Admin account (never via public registration). Left uncommitted locally for testing.
+- **Verification**:
+  - `npm test`: `45/45` passed; `npm run build`: exited `0`; `git status --short` confirmed `.env.local` & `.data/` untracked/ignored.
+  - Live Browser E2E on `http://localhost:3000`:
+    - Public registration (`khach1`) received regular `user` role (`0` `ADMIN` badge, `0` `Nguồn` button, `/api/sources/global` -> `403`, `0` source names on Home); registering `admin` rejected HTTP `409`.
+    - Owner login `admin` / `@dm1n` succeeded (`ADMIN` + `Nguồn 3/4` visible, Navbar `right=1248 <= 1272` at `1280x800` & `1000 <= 1016` at `1024x768`, `SourcesDrawer` lists all 4 sources).
+    - Live `/watch/...` logout->login toggled `KKPhim`/`Phim4K`/`NguonC` <-> `Server 1`/`Server 2`/`Server 3` automatically without page reload (`0` console errors); test `.data/phimgop-db.json` cleaned afterwards.
 
 ### 2026-12-15 — v2.1c Single Clear `X` & Single Unified Desktop Search Input
 - **Files Touched**:

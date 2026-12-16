@@ -8,6 +8,7 @@ import { QuickViewModal } from '@/components/QuickViewModal';
 import { PwaRegister } from '@/components/PwaRegister';
 import { ChristmasDecor } from '@/components/ChristmasDecor';
 import { MobileBottomNav } from '@/components/MobileBottomNav';
+import { AuthModal } from '@/components/AuthModal';
 
 const beVietnam = Be_Vietnam_Pro({
   subsets: ['latin', 'vietnamese'],
@@ -73,6 +74,7 @@ export default function RootLayout({
           <MobileBottomNav />
           <SourcesDrawer />
           <QuickViewModal />
+          <AuthModal />
         </StoreProvider>
       </body>
     </html>

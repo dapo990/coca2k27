@@ -38,7 +38,7 @@ function formatTitle(category: string, filters: CatalogFilters): string {
 function BrowseContent({ category }: { category: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { hydrated, sources } = useStore();
+  const { hydrated, isAdmin, sources } = useStore();
 
   const initialGenre =
     searchParams.get('genre') ||
@@ -315,8 +315,8 @@ function BrowseContent({ category }: { category: string }) {
         </div>
       </div>
 
-      {/* Per-source status strip */}
-      {statuses.length > 0 && (
+      {/* Per-source status strip (Admin only) */}
+      {isAdmin && statuses.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 text-cinema-muted">
             <Layers className="h-3.5 w-3.5 text-cinema-gold" />

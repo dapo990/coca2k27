@@ -10,10 +10,14 @@ import {
   Film,
   Layers,
   Loader2,
+  LogIn,
+  LogOut,
   Search,
+  ShieldCheck,
   Snowflake,
   Sparkles,
   Tv,
+  User,
   X,
 } from 'lucide-react';
 import { MovieCard } from './MovieCard';
@@ -35,6 +39,10 @@ export function Navbar() {
   const router = useRouter();
   const {
     hydrated,
+    user,
+    isAdmin,
+    setAuthModalOpen,
+    logout,
     sources,
     setSourcesDrawerOpen,
     history,
@@ -55,6 +63,7 @@ export function Navbar() {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
@@ -73,6 +82,7 @@ export function Navbar() {
     setDesktopSearchOpen(false);
     setDropdownOpen(false);
     setMobileSearchOpen(false);
+    setAccountMenuOpen(false);
     if (pathname === '/search' && typeof window !== 'undefined') {
       const urlQ = new URLSearchParams(window.location.search).get('q') || '';
       skipNextSearchUrlSyncRef.current = true;
@@ -142,6 +152,7 @@ export function Navbar() {
       if (!inHeader && !inOverlay) {
         setDropdownOpen(false);
         setDesktopSearchOpen(false);
+        setAccountMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onClickOutside);
@@ -278,13 +289,13 @@ export function Navbar() {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] xl:text-sm font-medium transition-colors ${
+                    className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 xl:px-2.5 py-2 text-[13px] xl:text-sm font-medium transition-colors ${
                       active
                         ? 'bg-cinema-elevated text-cinema-gold'
                         : 'text-cinema-muted hover:bg-cinema-surface hover:text-cinema-text'
                     }`}
                   >
-                    <Icon className="hidden xl:block h-4 w-4" />
+                    <Icon className="hidden 2xl:block h-4 w-4" />
                     <span>{item.label}</span>
                     {item.href === '/library' && history.length + favorites.length > 0 && (
                       <span className="ml-0.5 rounded-full bg-cinema-border px-1.5 py-0.5 text-[11px] font-mono text-cinema-muted">
@@ -303,7 +314,7 @@ export function Navbar() {
               <form
                 data-netflix-search-box="true"
                 onSubmit={handleSubmit}
-                className="relative flex w-44 md:w-56 lg:w-44 xl:w-56 2xl:w-64 shrink-0 items-center"
+                className="relative flex w-36 md:w-48 lg:w-36 xl:w-44 2xl:w-60 shrink-0 items-center"
               >
                 <Search className="pointer-events-none absolute left-3 h-4 w-4 text-cinema-muted" />
                 <input
@@ -411,21 +422,97 @@ export function Navbar() {
               }`}
             >
               <Snowflake className="h-4 w-4" />
-              <span className="hidden xl:inline">Noel</span>
+              <span className="hidden 2xl:inline">Noel</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setSourcesDrawerOpen(true)}
-              className="flex min-h-[40px] items-center gap-1.5 sm:gap-2 rounded-xl border border-cinema-border bg-cinema-surface px-2.5 sm:px-3 py-2 text-sm font-medium text-cinema-text hover:border-cinema-gold/60 hover:bg-cinema-elevated transition-colors"
-            >
-              <Layers className="h-4 w-4 text-cinema-gold" />
-              <span className="hidden 2xl:inline">Nguồn phim</span>
-              <span className="hidden sm:inline 2xl:hidden">Nguồn</span>
-              <span className="rounded-md bg-cinema-gold/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-cinema-gold">
-                {enabledCount}/{sources.length}
-              </span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setSourcesDrawerOpen(true)}
+                className="flex min-h-[40px] items-center gap-1.5 sm:gap-2 rounded-xl border border-cinema-border bg-cinema-surface px-2.5 sm:px-3 py-2 text-sm font-medium text-cinema-text hover:border-cinema-gold/60 hover:bg-cinema-elevated transition-colors"
+              >
+                <Layers className="h-4 w-4 text-cinema-gold" />
+                <span className="hidden 2xl:inline">Nguồn phim</span>
+                <span className="hidden sm:inline lg:hidden xl:inline 2xl:hidden">Nguồn</span>
+                <span className="rounded-md bg-cinema-gold/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-cinema-gold">
+                  {enabledCount}/{sources.length}
+                </span>
+              </button>
+            )}
+
+            {user ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  data-auth-trigger="true"
+                  onClick={() => setAccountMenuOpen((v) => !v)}
+                  aria-expanded={accountMenuOpen}
+                  aria-label="Menu tài khoản"
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-cinema-border bg-cinema-surface px-2.5 py-2 text-xs font-semibold text-cinema-text hover:border-cinema-gold/60 transition-colors"
+                >
+                  <User className="h-4 w-4 text-cinema-gold shrink-0" />
+                  <span className="hidden sm:inline max-w-[78px] truncate">
+                    {user.displayName}
+                  </span>
+                  {isAdmin && (
+                    <span className="rounded bg-cinema-gold px-1 py-0.5 text-[9px] font-black text-cinema-bg">
+                      ADMIN
+                    </span>
+                  )}
+                </button>
+
+                {accountMenuOpen && (
+                  <div className="absolute right-0 top-full mt-2 w-56 rounded-xl border border-cinema-border bg-cinema-surface p-2 shadow-2xl z-50 space-y-1">
+                    <div className="border-b border-cinema-border/70 px-2.5 py-2 text-xs">
+                      <p className="font-bold text-cinema-text truncate">{user.displayName}</p>
+                      <p className="font-mono text-[11px] text-cinema-muted">@{user.username}</p>
+                    </div>
+                    <Link
+                      href="/library"
+                      onClick={() => setAccountMenuOpen(false)}
+                      className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-cinema-text hover:bg-cinema-elevated"
+                    >
+                      <Bookmark className="h-3.5 w-3.5 text-cinema-gold" />
+                      <span>Thư viện &amp; đồng bộ</span>
+                    </Link>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          setSourcesDrawerOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-cinema-gold hover:bg-cinema-elevated"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>Quản lý nguồn phim</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        logout();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-cinema-crimson hover:bg-cinema-crimson/10"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Đăng xuất</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-auth-trigger="true"
+                onClick={() => setAuthModalOpen(true)}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-cinema-gold px-2.5 sm:px-3 py-2 text-xs font-bold text-cinema-bg hover:bg-cinema-goldHover transition-colors"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Đăng nhập</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -595,8 +682,8 @@ export function Navbar() {
                   </span>
                 </h2>
 
-                {searchStatuses.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  {isAdmin && searchStatuses.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     <button
                       type="button"
                       onClick={() => setSearchSourceFilter('all')}

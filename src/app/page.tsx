@@ -33,6 +33,9 @@ function formatShortTime(sec: number): string {
 export default function HomePage() {
   const {
     hydrated,
+    user,
+    isAdmin,
+    setAuthModalOpen,
     sources,
     history,
     removeHistoryItem,
@@ -327,27 +330,36 @@ export default function HomePage() {
         )}
 
         <div className="mx-auto max-w-7xl space-y-6 sm:space-y-8 px-3 pt-4 sm:px-6 sm:pt-6">
-          {/* Source status strip */}
-          {statuses.length > 0 && (
+          {/* Discovery & Admin Source Status Strip */}
+          {(isAdmin ? statuses.length > 0 : !isInitialHeroLoading) && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cinema-border/70 bg-cinema-surface/70 px-4 py-2.5 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 font-medium text-cinema-muted">
-                  <Layers className="h-3.5 w-3.5 text-cinema-gold" />
-                  Nguồn đang gộp:
-                </span>
-                {statuses.map((st) => (
-                  <span
-                    key={st.sourceId}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-mono ${
-                      st.ok
-                        ? 'bg-emerald-500/10 text-emerald-400'
-                        : 'bg-cinema-crimson/10 text-cinema-crimson'
-                    }`}
-                  >
-                    <span>{st.sourceName}</span>
-                    <span>{st.ok ? `${st.latencyMs}ms` : 'Lỗi'}</span>
+                {isAdmin && statuses.length > 0 ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-cinema-muted">
+                      <Layers className="h-3.5 w-3.5 text-cinema-gold" />
+                      Nguồn đang gộp:
+                    </span>
+                    {statuses.map((st) => (
+                      <span
+                        key={st.sourceId}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-mono ${
+                          st.ok
+                            ? 'bg-emerald-500/10 text-emerald-400'
+                            : 'bg-cinema-crimson/10 text-cinema-crimson'
+                        }`}
+                      >
+                        <span>{st.sourceName}</span>
+                        <span>{st.ok ? `${st.latencyMs}ms` : 'Lỗi'}</span>
+                      </span>
+                    ))}
+                  </>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-cinema-muted">
+                    <Layers className="h-3.5 w-3.5 text-cinema-gold" />
+                    Kho phim chọn lọc — tự động chuyển server khi cần
                   </span>
-                ))}
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <button
@@ -363,13 +375,23 @@ export default function HomePage() {
                   <Shuffle className="h-3.5 w-3.5" />
                   <span>Đổi phim ngẫu nhiên</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSourcesDrawerOpen(true)}
-                  className="text-cinema-gold hover:underline font-medium"
-                >
-                  Cấu hình nguồn
-                </button>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => setSourcesDrawerOpen(true)}
+                    className="text-cinema-gold hover:underline font-medium"
+                  >
+                    Cấu hình nguồn
+                  </button>
+                ) : !user ? (
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalOpen(true)}
+                    className="text-cinema-gold hover:underline font-medium"
+                  >
+                    Đăng nhập lưu lịch sử
+                  </button>
+                ) : null}
               </div>
             </div>
           )}

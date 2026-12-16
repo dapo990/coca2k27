@@ -30,7 +30,7 @@ export function HoverTrailerOverlay({
   detail: UnifiedMovieDetail | null | undefined;
   onClose: () => void;
 }) {
-  const { isFavorite, toggleFavorite, openQuickView } = useStore();
+  const { isFavorite, toggleFavorite, openQuickView, isAdmin } = useStore();
   const [muted, setMuted] = useState(true);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -182,10 +182,12 @@ export function HoverTrailerOverlay({
                 {movie.episodeCurrent}
               </span>
             )}
-            <span className="inline-flex items-center gap-1 rounded-md border border-cinema-gold/40 bg-cinema-gold/10 px-2 py-0.5 text-cinema-gold">
-              <Layers className="h-3.5 w-3.5" />
-              {movie.sources.map((s) => s.sourceName).join(' + ')}
-            </span>
+            {isAdmin && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-cinema-gold/40 bg-cinema-gold/10 px-2 py-0.5 text-cinema-gold">
+                <Layers className="h-3.5 w-3.5" />
+                {movie.sources.map((s) => s.sourceName).join(' + ')}
+              </span>
+            )}
           </div>
 
           <div>

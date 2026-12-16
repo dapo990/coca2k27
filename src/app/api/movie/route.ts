@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getSessionUserFromRequest } from '@/lib/server/auth';
+import { getGlobalSources } from '@/lib/server/db';
+import { sanitizeDetailForPublic } from '@/lib/server/publicSanitize';
 import { fetchUnifiedDetail } from '@/lib/sources/aggregator';
-import { DEFAULT_SOURCES } from '@/lib/sources/defaults';
 import { sanitizeSourcesInput } from '@/lib/sources/validate';
 
 export async function GET(request: NextRequest) {
+  const user = await getSessionUserFromRequest(request);
+  const isAdmin = user?.role === 'admin';
+  const sources = await getGlobalSources();
+
   const sp = request.nextUrl.searchParams;
   const primarySourceId = sp.get('source') || 'kkphim';
   const slug = sp.get('slug') || '';
@@ -11,7 +17,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Thiếu slug phim' }, { status: 400 });
   }
 
-  const detail = await fetchUnifiedDetail(DEFAULT_SOURCES, primarySourceId, slug, {
+  const detail = await fetchUnifiedDetail(sources, primarySourceId, slug, {
     title: sp.get('title') || undefined,
     originName: sp.get('originName') || undefined,
     year: sp.get('year') ? Number(sp.get('year')) : undefined,
@@ -20,11 +26,14 @@ export async function GET(request: NextRequest) {
   if (!detail) {
     return NextResponse.json({ error: 'Không tìm thấy thông tin phim' }, { status: 404 });
   }
-  return NextResponse.json(detail);
+  return NextResponse.json(isAdmin ? detail : sanitizeDetailForPublic(detail, sources));
 }
 
 export async function POST(request: NextRequest) {
   try {
+    const user = await getSessionUserFromRequest(request);
+    const isAdmin = user?.role === 'admin';
+
     const body = (await request.json().catch(() => ({}))) as {
       sources?: unknown;
       primarySourceId?: string;
@@ -38,7 +47,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Thiếu slug phim' }, { status: 400 });
     }
 
-    const sources = sanitizeSourcesInput(body.sources);
+    const sources =
+      isAdmin && body.sources
+        ? sanitizeSourcesInput(body.sources)
+        : await getGlobalSources();
     const primarySourceId = body.primarySourceId || sources[0]?.id || 'kkphim';
 
     const detail = await fetchUnifiedDetail(sources, primarySourceId, body.slug, {
@@ -50,7 +62,7 @@ export async function POST(request: NextRequest) {
     if (!detail) {
       return NextResponse.json({ error: 'Không tìm thấy thông tin phim' }, { status: 404 });
     }
-    return NextResponse.json(detail);
+    return NextResponse.json(isAdmin ? detail : sanitizeDetailForPublic(detail, sources));
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Lỗi tải chi tiết phim' },

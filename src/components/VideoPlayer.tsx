@@ -540,7 +540,7 @@ export function VideoPlayer({
   if (!episode) {
     return (
       <div className="flex aspect-video w-full items-center justify-center rounded-2xl border border-cinema-border bg-cinema-surface text-sm text-cinema-muted">
-        Chưa có tập phim nào từ nguồn này.
+        Chưa có tập phim nào từ server này.
       </div>
     );
   }
@@ -698,7 +698,7 @@ export function VideoPlayer({
                     onClick={onSwitchSourceSuggestion}
                     className="rounded-xl border border-cinema-border bg-cinema-surface px-4 py-2 text-xs font-semibold text-cinema-text hover:border-cinema-gold"
                   >
-                    Đổi nguồn khác
+                    Đổi server khác
                   </button>
                 )}
               </div>
@@ -964,7 +964,7 @@ export function VideoPlayer({
       {mode === 'embed' && !resolvingStream && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cinema-border/80 bg-cinema-surface/70 px-3.5 py-2.5 text-xs">
           <p className="text-cinema-muted">
-            Nguồn <strong className="text-cinema-text">{sourceName}</strong> chỉ cung cấp trình phát Embed bên thứ ba (có thể chèn quảng cáo video và không hỗ trợ tua Intro/Outro hay chọn chất lượng từ app).
+            <strong className="text-cinema-text">{sourceName}</strong> đang dùng trình phát Embed bên thứ ba (có thể có quảng cáo hoặc không hỗ trợ tua Intro/Outro và chọn chất lượng từ app).
           </p>
           {hlsAlternativeSourceName && onSwitchToHlsSource && (
             <button

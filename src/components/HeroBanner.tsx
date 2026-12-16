@@ -49,6 +49,7 @@ export function HeroBanner({
 
   const {
     hydrated,
+    isAdmin,
     sources,
     prefs,
     updatePrefs,
@@ -407,10 +408,12 @@ export function HeroBanner({
                   {current.episodeCurrent}
                 </span>
               )}
-              <span className="inline-flex items-center gap-1 rounded-md border border-cinema-gold/40 bg-cinema-gold/10 px-2 py-0.5 text-cinema-gold">
-                <Layers className="h-3.5 w-3.5" />
-                {current.sources.map((s) => s.sourceName).join(' + ')}
-              </span>
+              {isAdmin && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-cinema-gold/40 bg-cinema-gold/10 px-2 py-0.5 text-cinema-gold">
+                  <Layers className="h-3.5 w-3.5" />
+                  {current.sources.map((s) => s.sourceName).join(' + ')}
+                </span>
+              )}
             </div>
 
             <div>

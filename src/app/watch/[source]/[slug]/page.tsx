@@ -71,6 +71,7 @@ export default function WatchPage({
 
   const {
     hydrated,
+    isAdmin,
     sources,
     history,
     prefs,
@@ -153,7 +154,9 @@ export default function WatchPage({
 
           if (chosenEp) {
             setActiveEpSlug(chosenEp.slug);
-            if (saved && saved.episodeSlug === chosenEp.slug && saved.currentTime > 10) {
+            if (liveTimeRef.current > 10) {
+              setCarryTimestamp(liveTimeRef.current);
+            } else if (saved && saved.episodeSlug === chosenEp.slug && saved.currentTime > 10) {
               liveTimeRef.current = saved.currentTime;
               setCarryTimestamp(saved.currentTime);
             }
@@ -173,7 +176,7 @@ export default function WatchPage({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, primarySourceId, slug]);
+  }, [hydrated, primarySourceId, slug, isAdmin]);
 
   const activeMatch: SourceDetailMatch | undefined = useMemo(() => {
     if (!detail) return undefined;
@@ -376,9 +379,22 @@ export default function WatchPage({
   const watchedCount = getWatchedCount(canonicalKey);
   const activeEpKey = activeEpisode ? normalizeEpisodeWatchKey(activeEpisode) : '';
   const activeEpWatched = activeEpKey ? isEpisodeWatched(canonicalKey, activeEpKey) : false;
-  const hlsAlternative = detail.matches.find(
+  const activeMatchIndex = Math.max(
+    0,
+    detail?.matches.findIndex((m) => m.sourceId === activeMatch?.sourceId) ?? 0
+  );
+  const getMatchLabel = (match: { sourceName: string }, idx: number) =>
+    isAdmin ? match.sourceName : `Server ${idx + 1}`;
+  const activeDisplayLabel = activeMatch
+    ? getMatchLabel(activeMatch, activeMatchIndex)
+    : 'Server 1';
+  const hlsAlternativeIdx = detail.matches.findIndex(
     (m) => m.sourceId !== activeMatch?.sourceId && m.supportsHls && m.servers.length > 0
   );
+  const hlsAlternative = hlsAlternativeIdx >= 0 ? detail.matches[hlsAlternativeIdx] : undefined;
+  const hlsAlternativeLabel = hlsAlternative
+    ? getMatchLabel(hlsAlternative, hlsAlternativeIdx)
+    : undefined;
   const effectiveDownloadUrl = resolvedHlsUrl || crossSourceM3u8?.url;
   const effectiveDownloadSource = resolvedHlsUrl ? undefined : crossSourceM3u8?.sourceName;
 
@@ -445,14 +461,14 @@ export default function WatchPage({
       {/* Main Player */}
       <VideoPlayer
         episode={activeEpisode}
-        sourceName={activeMatch?.sourceName || primarySourceId}
+        sourceName={activeDisplayLabel}
         initialTime={carryTimestamp}
         hasPrevEpisode={hasPrevEpisode}
         hasNextEpisode={hasNextEpisode}
         isWatched={activeEpWatched}
         introSec={skipRule.introSec}
         outroSec={skipRule.outroSec}
-        hlsAlternativeSourceName={hlsAlternative?.sourceName}
+        hlsAlternativeSourceName={hlsAlternativeLabel}
         onSwitchToHlsSource={
           hlsAlternative ? () => handleSwitchSource(hlsAlternative) : undefined
         }
@@ -478,15 +494,21 @@ export default function WatchPage({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-bold text-cinema-text">
             <Layers className="h-4 w-4 text-cinema-gold" />
-            <span>Chuyển nguồn phát ({detail.matches.length} nguồn có phim này)</span>
+            <span>
+              {isAdmin
+                ? `Chuyển nguồn phát (${detail.matches.length} nguồn có phim này)`
+                : `Đổi server phát (${detail.matches.length} server)`}
+            </span>
           </div>
           <span className="text-xs text-cinema-muted">
-            Đổi nguồn tự động giữ nguyên tập &amp; mốc phút đang xem
+            {isAdmin
+              ? 'Đổi nguồn tự động giữ nguyên tập & mốc phút đang xem'
+              : 'Đổi server tự động giữ nguyên tập & mốc phút đang xem'}
           </span>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {detail.matches.map((match) => {
+          {detail.matches.map((match, idx) => {
             const isSelected = match.sourceId === activeMatch?.sourceId;
             const epCount = match.servers[0]?.episodes.length || 0;
             const hasHls = match.servers.some((s) => s.episodes.some((e) => Boolean(e.linkM3u8)));
@@ -501,7 +523,7 @@ export default function WatchPage({
                     : 'border-cinema-border bg-cinema-elevated text-cinema-text hover:border-cinema-gold/60'
                 }`}
               >
-                <span>{match.sourceName}</span>
+                <span>{getMatchLabel(match, idx)}</span>
                 <span
                   className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
                     isSelected
@@ -522,7 +544,7 @@ export default function WatchPage({
           <div className="flex flex-wrap items-center gap-2 border-t border-cinema-border/60 pt-3">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-cinema-muted">
               <Server className="h-3.5 w-3.5" />
-              Server ({activeMatch.sourceName}):
+              Nhóm ({activeDisplayLabel}):
             </span>
             {activeMatch.servers.map((srv, idx) => (
               <button

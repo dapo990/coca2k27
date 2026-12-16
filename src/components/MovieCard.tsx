@@ -39,7 +39,7 @@ export function MovieCard({
   isHoverCountdownActive?: boolean;
   hoverDelayMs?: number;
 }) {
-  const { openQuickView } = useStore();
+  const { openQuickView, isAdmin } = useStore();
   const href = buildWatchHref(movie);
   const poster = movie.posterUrl || movie.thumbUrl;
 
@@ -87,7 +87,7 @@ export function MovieCard({
           )}
         </div>
 
-        {movie.sources.length > 0 && (
+        {isAdmin && movie.sources.length > 0 && (
           <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1">
             {movie.sources.map((src) => (
               <span
@@ -154,7 +154,7 @@ export function MovieCard({
         </div>
         <div className="mt-2 flex items-center justify-between text-[11px] text-cinema-muted">
           <span className="font-mono">{movie.year || '—'}</span>
-          {movie.sources.length > 1 && (
+          {isAdmin && movie.sources.length > 1 && (
             <span className="text-cinema-gold font-medium">
               {movie.sources.length} nguồn
             </span>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   buildBackupPayload,
   loadFavorites,
@@ -27,12 +27,15 @@ import {
 import type {
   FavoriteEntry,
   PlayerPrefs,
+  PublicUser,
   ShowSkipConfigMap,
   ShowSkipRule,
   SourceAdapterType,
   SourceConfig,
   SourceHealthResult,
+  StorageBackendMode,
   UnifiedMovie,
+  UserCloudData,
   UserPlaylist,
   WatchedEpisodesMap,
   WatchHistoryEntry,
@@ -43,8 +46,24 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+export type AccountSyncStatus = 'local' | 'syncing' | 'synced' | 'error';
+
 interface StoreContextValue {
   hydrated: boolean;
+  user: PublicUser | null;
+  isAdmin: boolean;
+  authLoading: boolean;
+  storageMode: StorageBackendMode;
+  syncStatus: AccountSyncStatus;
+  isAuthModalOpen: boolean;
+  setAuthModalOpen: (open: boolean) => void;
+  login: (username: string, password: string) => Promise<PublicUser>;
+  register: (input: {
+    username: string;
+    password: string;
+    displayName?: string;
+  }) => Promise<PublicUser>;
+  logout: () => Promise<void>;
   sources: SourceConfig[];
   history: WatchHistoryEntry[];
   favorites: FavoriteEntry[];
@@ -104,8 +123,88 @@ interface StoreContextValue {
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
+function mergeCloudWithLocal(
+  cloud: UserCloudData,
+  local: {
+    history: WatchHistoryEntry[];
+    favorites: FavoriteEntry[];
+    watchedMap: WatchedEpisodesMap;
+    playlists: UserPlaylist[];
+    skipConfig: ShowSkipConfigMap;
+    prefs: PlayerPrefs;
+  }
+): UserCloudData {
+  const histMap = new Map<string, WatchHistoryEntry>();
+  for (const h of [...local.history, ...(cloud.history || [])]) {
+    if (!h?.canonicalKey) continue;
+    const prev = histMap.get(h.canonicalKey);
+    if (!prev || h.updatedAt >= prev.updatedAt) {
+      histMap.set(h.canonicalKey, h);
+    }
+  }
+  const mergedHistory = Array.from(histMap.values())
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 120);
+
+  const favMap = new Map<string, FavoriteEntry>();
+  for (const f of [...local.favorites, ...(cloud.favorites || [])]) {
+    if (!f?.canonicalKey) continue;
+    if (!favMap.has(f.canonicalKey)) favMap.set(f.canonicalKey, f);
+  }
+  const mergedFavorites = Array.from(favMap.values()).sort((a, b) => b.addedAt - a.addedAt);
+
+  const mergedWatched: WatchedEpisodesMap = { ...local.watchedMap };
+  for (const [k, eps] of Object.entries(cloud.watchedEpisodes || {})) {
+    mergedWatched[k] = Array.from(new Set([...(mergedWatched[k] || []), ...(eps || [])]));
+  }
+
+  const plMap = new Map<string, UserPlaylist>(
+    (local.playlists || DEFAULT_PLAYLISTS).map((p) => [p.id, { ...p, items: [...p.items] }])
+  );
+  for (const cp of cloud.playlists || []) {
+    const existing = plMap.get(cp.id);
+    if (!existing) {
+      plMap.set(cp.id, cp);
+    } else {
+      const seen = new Set(existing.items.map((i) => i.canonicalKey));
+      for (const item of cp.items || []) {
+        if (!seen.has(item.canonicalKey)) {
+          existing.items.push(item);
+          seen.add(item.canonicalKey);
+        }
+      }
+    }
+  }
+  const mergedPlaylists = Array.from(plMap.values());
+
+  return {
+    history: mergedHistory,
+    favorites: mergedFavorites,
+    watchedEpisodes: mergedWatched,
+    playlists: mergedPlaylists.length > 0 ? mergedPlaylists : DEFAULT_PLAYLISTS,
+    skipConfig: { ...local.skipConfig, ...(cloud.skipConfig || {}) },
+    prefs: { ...DEFAULT_PLAYER_PREFS, ...local.prefs, ...(cloud.prefs || {}) },
+    updatedAt: Math.max(cloud.updatedAt || 0, Date.now()),
+  };
+}
+
+function reloadToHome() {
+  if (typeof window === 'undefined') return;
+  if (window.location.pathname === '/' && !window.location.search) {
+    window.location.reload();
+  } else {
+    window.location.assign('/');
+  }
+}
+
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
+  const [user, setUser] = useState<PublicUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [storageMode, setStorageMode] = useState<StorageBackendMode>('file');
+  const [syncStatus, setSyncStatus] = useState<AccountSyncStatus>('local');
+  const [isAuthModalOpen, setAuthModalOpen] = useState(false);
+
   const [sources, setSources] = useState<SourceConfig[]>(DEFAULT_SOURCES);
   const [history, setHistory] = useState<WatchHistoryEntry[]>([]);
   const [favorites, setFavorites] = useState<FavoriteEntry[]>([]);
@@ -120,15 +219,118 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
+  const skipNextAutoSyncRef = useRef(true);
+  const userRef = useRef<PublicUser | null>(null);
+  userRef.current = user;
+  const latestDataRef = useRef<UserCloudData>({
+    history: [],
+    favorites: [],
+    watchedEpisodes: {},
+    playlists: DEFAULT_PLAYLISTS,
+    skipConfig: {},
+    prefs: DEFAULT_PLAYER_PREFS,
+    updatedAt: 0,
+  });
+  latestDataRef.current = {
+    history,
+    favorites,
+    watchedEpisodes: watchedMap,
+    playlists,
+    skipConfig,
+    prefs,
+    updatedAt: Date.now(),
+  };
+
+  const isAdmin = user?.role === 'admin';
+
+  const applyCloudSnapshot = useCallback((snapshot: UserCloudData) => {
+    skipNextAutoSyncRef.current = true;
+    setHistory(snapshot.history);
+    saveHistory(snapshot.history);
+    setFavorites(snapshot.favorites);
+    saveFavorites(snapshot.favorites);
+    setWatchedMap(snapshot.watchedEpisodes);
+    saveWatchedMap(snapshot.watchedEpisodes);
+    setPlaylists(snapshot.playlists);
+    savePlaylists(snapshot.playlists);
+    setSkipConfig(snapshot.skipConfig);
+    saveSkipConfig(snapshot.skipConfig);
+    setPrefs(snapshot.prefs);
+    savePlayerPrefs(snapshot.prefs);
+  }, []);
+
+  const loadAdminGlobalSources = useCallback(async () => {
+    try {
+      const res = await fetch('/api/sources/global', { cache: 'no-store' });
+      if (res.ok) {
+        const json = (await res.json()) as { sources?: SourceConfig[] };
+        if (Array.isArray(json.sources) && json.sources.length > 0) {
+          setSources(json.sources);
+          saveSources(json.sources);
+        }
+      }
+    } catch {
+      // Keep local sources fallback
+    }
+  }, []);
+
   useEffect(() => {
+    const localHist = loadHistory();
+    const localFav = loadFavorites();
+    const localPrefs = loadPlayerPrefs();
+    const localWatched = loadWatchedMap();
+    const localPlaylists = loadPlaylists();
+    const localSkip = loadSkipConfig();
+
     setSources(loadSources());
-    setHistory(loadHistory());
-    setFavorites(loadFavorites());
-    setPrefs(loadPlayerPrefs());
-    setWatchedMap(loadWatchedMap());
-    setPlaylists(loadPlaylists());
-    setSkipConfig(loadSkipConfig());
+    setHistory(localHist);
+    setFavorites(localFav);
+    setPrefs(localPrefs);
+    setWatchedMap(localWatched);
+    setPlaylists(localPlaylists);
+    setSkipConfig(localSkip);
     setHydrated(true);
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const meRes = await fetch('/api/auth/me', { cache: 'no-store' });
+        if (!meRes.ok) return;
+        const meJson = (await meRes.json()) as {
+          user?: PublicUser | null;
+          storageMode?: StorageBackendMode;
+        };
+        if (cancelled) return;
+        if (meJson.storageMode) setStorageMode(meJson.storageMode);
+
+        if (meJson.user) {
+          setUser(meJson.user);
+          const dataRes = await fetch('/api/user/data', { cache: 'no-store' });
+          if (!cancelled && dataRes.ok) {
+            const dataJson = (await dataRes.json()) as { data?: UserCloudData };
+            if (dataJson.data) {
+              const merged = mergeCloudWithLocal(dataJson.data, {
+                history: localHist,
+                favorites: localFav,
+                watchedMap: localWatched,
+                playlists: localPlaylists,
+                skipConfig: localSkip,
+                prefs: localPrefs,
+              });
+              applyCloudSnapshot(merged);
+              setSyncStatus('synced');
+            }
+          }
+          if (!cancelled && meJson.user.role === 'admin') {
+            await loadAdminGlobalSources();
+          }
+        }
+      } catch {
+        // Offline / local fallback cleanly
+      } finally {
+        if (!cancelled) setAuthLoading(false);
+      }
+    })();
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -140,9 +342,206 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onAppInstalled);
     return () => {
+      cancelled = true;
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onAppInstalled);
     };
+  }, [applyCloudSnapshot, loadAdminGlobalSources]);
+
+  // Auto-sync user data whenever logged in & user state changes
+  useEffect(() => {
+    if (!hydrated || !user) return;
+    if (skipNextAutoSyncRef.current) {
+      skipNextAutoSyncRef.current = false;
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setSyncStatus('syncing');
+      try {
+        const payload: UserCloudData = {
+          history,
+          favorites,
+          watchedEpisodes: watchedMap,
+          playlists,
+          skipConfig,
+          prefs,
+          updatedAt: Date.now(),
+        };
+        const res = await fetch('/api/user/data', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ data: payload }),
+        });
+        setSyncStatus(res.ok ? 'synced' : 'error');
+      } catch {
+        setSyncStatus('error');
+      }
+    }, 600);
+
+    return () => clearTimeout(timer);
+  }, [hydrated, user, history, favorites, watchedMap, playlists, skipConfig, prefs]);
+
+  const login = useCallback(
+    async (username: string, password: string): Promise<PublicUser> => {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        user?: PublicUser;
+        data?: UserCloudData;
+        storageMode?: StorageBackendMode;
+        error?: string;
+      };
+      if (!res.ok || !json.user) {
+        throw new Error(json.error || 'Đăng nhập thất bại');
+      }
+
+      if (json.storageMode) setStorageMode(json.storageMode);
+      setUser(json.user);
+      if (json.data) {
+        const hasLocalData =
+          history.length > 0 ||
+          favorites.length > 0 ||
+          Object.keys(watchedMap).length > 0 ||
+          playlists.some((p) => p.items.length > 0) ||
+          Object.keys(skipConfig).length > 0;
+        const merged = mergeCloudWithLocal(json.data, {
+          history,
+          favorites,
+          watchedMap,
+          playlists,
+          skipConfig,
+          prefs,
+        });
+        applyCloudSnapshot(merged);
+        if (hasLocalData) {
+          await fetch('/api/user/data', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ data: merged }),
+          }).catch(() => {});
+        }
+        setSyncStatus('synced');
+      }
+      if (json.user.role === 'admin') {
+        await loadAdminGlobalSources();
+      }
+      setAuthModalOpen(false);
+      reloadToHome();
+      return json.user;
+    },
+    [
+      history,
+      favorites,
+      watchedMap,
+      playlists,
+      skipConfig,
+      prefs,
+      applyCloudSnapshot,
+      loadAdminGlobalSources,
+    ]
+  );
+
+  const register = useCallback(
+    async (input: {
+      username: string;
+      password: string;
+      displayName?: string;
+    }): Promise<PublicUser> => {
+      const initialData: UserCloudData = {
+        history,
+        favorites,
+        watchedEpisodes: watchedMap,
+        playlists,
+        skipConfig,
+        prefs,
+        updatedAt: Date.now(),
+      };
+
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: input.username,
+          password: input.password,
+          displayName: input.displayName,
+          initialData,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        user?: PublicUser;
+        data?: UserCloudData;
+        storageMode?: StorageBackendMode;
+        error?: string;
+      };
+      if (!res.ok || !json.user) {
+        throw new Error(json.error || 'Tạo tài khoản thất bại');
+      }
+
+      if (json.storageMode) setStorageMode(json.storageMode);
+      setUser(json.user);
+      if (json.data) {
+        applyCloudSnapshot(json.data);
+      }
+      setSyncStatus('synced');
+      if (json.user.role === 'admin') {
+        await loadAdminGlobalSources();
+      }
+      setAuthModalOpen(false);
+      reloadToHome();
+      return json.user;
+    },
+    [
+      history,
+      favorites,
+      watchedMap,
+      playlists,
+      skipConfig,
+      prefs,
+      applyCloudSnapshot,
+      loadAdminGlobalSources,
+    ]
+  );
+
+  const logout = useCallback(async () => {
+    if (userRef.current) {
+      try {
+        await fetch('/api/user/data', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            data: { ...latestDataRef.current, updatedAt: Date.now() },
+          }),
+        });
+      } catch {
+        // Ignore network error during pre-logout flush
+      }
+    }
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Ignore network error on logout
+    }
+    skipNextAutoSyncRef.current = true;
+    setUser(null);
+    setSourcesDrawerOpen(false);
+    setHistory([]);
+    saveHistory([]);
+    setFavorites([]);
+    saveFavorites([]);
+    setWatchedMap({});
+    saveWatchedMap({});
+    setPlaylists(DEFAULT_PLAYLISTS);
+    savePlaylists(DEFAULT_PLAYLISTS);
+    setSkipConfig({});
+    saveSkipConfig({});
+    setSources(DEFAULT_SOURCES);
+    saveSources(DEFAULT_SOURCES);
+    setSyncStatus('local');
+    reloadToHome();
   }, []);
 
   const openQuickView = useCallback((movie: UnifiedMovie) => {
@@ -169,17 +568,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       .map((s, idx) => ({ ...s, priority: idx + 1 }));
     setSources(normalized);
     saveSources(normalized);
+    if (userRef.current?.role === 'admin') {
+      fetch('/api/sources/global', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sources: normalized }),
+      }).catch(() => {});
+    }
   }, []);
 
   const toggleSource = useCallback(
     (id: string) => {
+      if (!isAdmin) return;
       persistSources(sources.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)));
     },
-    [sources, persistSources]
+    [isAdmin, sources, persistSources]
   );
 
   const moveSourcePriority = useCallback(
     (id: string, direction: 'up' | 'down') => {
+      if (!isAdmin) return;
       const sorted = [...sources].sort((a, b) => a.priority - b.priority);
       const idx = sorted.findIndex((s) => s.id === id);
       if (idx === -1) return;
@@ -190,14 +598,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       copy.splice(targetIdx, 0, moved);
       persistSources(copy.map((s, i) => ({ ...s, priority: i + 1 })));
     },
-    [sources, persistSources]
+    [isAdmin, sources, persistSources]
   );
 
   const updateSource = useCallback(
     (id: string, patch: Partial<SourceConfig>) => {
+      if (!isAdmin) return;
       persistSources(sources.map((s) => (s.id === id ? { ...s, ...patch } : s)));
     },
-    [sources, persistSources]
+    [isAdmin, sources, persistSources]
   );
 
   const addCustomSource = useCallback(
@@ -208,6 +617,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       adapter: SourceAdapterType;
       supportsHls: boolean;
     }) => {
+      if (!isAdmin) return;
       const cleanId =
         'custom-' +
         input.name
@@ -229,22 +639,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       };
       persistSources([...sources, next]);
     },
-    [sources, persistSources]
+    [isAdmin, sources, persistSources]
   );
 
   const removeSource = useCallback(
     (id: string) => {
+      if (!isAdmin) return;
       persistSources(sources.filter((s) => s.id !== id || s.builtIn));
     },
-    [sources, persistSources]
+    [isAdmin, sources, persistSources]
   );
 
   const resetSourcesToDefault = useCallback(() => {
+    if (!isAdmin) return;
     persistSources(DEFAULT_SOURCES);
-  }, [persistSources]);
+  }, [isAdmin, persistSources]);
 
   const checkAllSourcesHealth = useCallback(
     async (overrideSources?: SourceConfig[]) => {
+      if (!isAdmin) return;
       setIsCheckingHealth(true);
       try {
         const res = await fetch('/api/sources/health', {
@@ -262,7 +675,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setIsCheckingHealth(false);
       }
     },
-    [sources]
+    [isAdmin, sources]
   );
 
   const upsertHistory = useCallback((entry: WatchHistoryEntry) => {
@@ -462,7 +875,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const exportBackup = useCallback(() => {
     const payload = buildBackupPayload({
-      sources,
+      sources: isAdmin ? sources : [],
       history,
       favorites,
       prefs,
@@ -471,14 +884,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       skipConfig,
     });
     return JSON.stringify(payload, null, 2);
-  }, [sources, history, favorites, prefs, watchedMap, playlists, skipConfig]);
+  }, [isAdmin, sources, history, favorites, prefs, watchedMap, playlists, skipConfig]);
 
   const importBackup = useCallback(
     (rawJson: string, mode: 'merge' | 'replace') => {
       const parsed = parseAndValidateBackupJson(rawJson);
 
       if (mode === 'replace') {
-        persistSources(parsed.sources);
+        if (isAdmin) {
+          persistSources(parsed.sources);
+        }
         setHistory(parsed.history);
         saveHistory(parsed.history);
         setFavorites(parsed.favorites);
@@ -498,21 +913,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setSkipConfig(nextSkip);
         saveSkipConfig(nextSkip);
         return {
-          sourcesCount: parsed.sources.length,
+          sourcesCount: isAdmin ? parsed.sources.length : 0,
           historyCount: parsed.history.length,
           favoritesCount: parsed.favorites.length,
         };
       }
 
       // Merge mode
-      const mergedSourcesMap = new Map(sources.map((s) => [s.id, s]));
-      for (const s of parsed.sources) {
-        if (!mergedSourcesMap.has(s.id)) {
-          mergedSourcesMap.set(s.id, s);
+      let nextSourcesCount = 0;
+      if (isAdmin) {
+        const mergedSourcesMap = new Map(sources.map((s) => [s.id, s]));
+        for (const s of parsed.sources) {
+          if (!mergedSourcesMap.has(s.id)) {
+            mergedSourcesMap.set(s.id, s);
+          }
         }
+        const nextSources = Array.from(mergedSourcesMap.values());
+        persistSources(nextSources);
+        nextSourcesCount = nextSources.length;
       }
-      const nextSources = Array.from(mergedSourcesMap.values());
-      persistSources(nextSources);
 
       const mergedHistMap = new Map<string, WatchHistoryEntry>();
       for (const h of [...history, ...parsed.history]) {
@@ -576,18 +995,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
 
       return {
-        sourcesCount: nextSources.length,
+        sourcesCount: nextSourcesCount,
         historyCount: nextHistory.length,
         favoritesCount: nextFavorites.length,
       };
     },
-    [sources, history, favorites, watchedMap, playlists, skipConfig, persistSources]
+    [isAdmin, sources, history, favorites, watchedMap, playlists, skipConfig, persistSources]
   );
 
   return (
     <StoreContext.Provider
       value={{
         hydrated,
+        user,
+        isAdmin,
+        authLoading,
+        storageMode,
+        syncStatus,
+        isAuthModalOpen,
+        setAuthModalOpen,
+        login,
+        register,
+        logout,
         sources,
         history,
         favorites,

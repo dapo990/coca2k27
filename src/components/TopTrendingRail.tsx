@@ -22,7 +22,7 @@ export function TopTrendingRail({
   hoverDelayMs?: number;
 }) {
   const railRef = useRef<HTMLDivElement>(null);
-  const { openQuickView } = useStore();
+  const { openQuickView, isAdmin } = useStore();
 
   if (movies.length === 0) return null;
 
@@ -119,20 +119,22 @@ export function TopTrendingRail({
                       )}
                     </div>
 
-                    <div className="absolute bottom-1.5 left-1.5 right-1.5 flex flex-wrap gap-1">
-                      {movie.sources.slice(0, 2).map((src) => (
-                        <span
-                          key={src.sourceId}
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            src.supportsHls
-                              ? 'bg-cinema-gold/90 text-cinema-bg'
-                              : 'bg-cinema-elevated/90 text-cinema-text'
-                          }`}
-                        >
-                          {src.sourceName}
-                        </span>
-                      ))}
-                    </div>
+                    {isAdmin && (
+                      <div className="absolute bottom-1.5 left-1.5 right-1.5 flex flex-wrap gap-1">
+                        {movie.sources.slice(0, 2).map((src) => (
+                          <span
+                            key={src.sourceId}
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              src.supportsHls
+                                ? 'bg-cinema-gold/90 text-cinema-bg'
+                                : 'bg-cinema-elevated/90 text-cinema-text'
+                            }`}
+                          >
+                            {src.sourceName}
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
                       <span className="flex h-10 w-10 items-center justify-center rounded-full bg-cinema-gold text-cinema-bg shadow-lg">

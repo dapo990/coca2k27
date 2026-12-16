@@ -20,6 +20,8 @@ import type { SourceAdapterType, SourceConfig } from '@/lib/types';
 
 export function SourcesDrawer() {
   const {
+    isAdmin,
+    storageMode,
     sources,
     healthMap,
     isCheckingHealth,
@@ -53,7 +55,7 @@ export function SourcesDrawer() {
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  if (!isSourcesDrawerOpen) return null;
+  if (!isSourcesDrawerOpen || !isAdmin) return null;
 
   const startEdit = (src: SourceConfig) => {
     setEditingId(src.id);
@@ -125,10 +127,15 @@ export function SourcesDrawer() {
       <div className="flex h-full w-full max-w-lg flex-col border-l border-cinema-border bg-cinema-bg shadow-2xl">
         <div className="flex items-center justify-between border-b border-cinema-border px-5 py-4">
           <div>
-            <h2 className="text-lg font-bold text-cinema-text">Quản lý nguồn phim</h2>
+            <h2 className="text-lg font-bold text-cinema-text">Quản lý nguồn phim (Admin)</h2>
             <p className="text-xs text-cinema-muted">
-              Bật/tắt, đổi ưu tiên hoặc thêm mirror nguồn phim mới
+              Bật/tắt, đổi ưu tiên hoặc thêm mirror nguồn phim áp dụng cho toàn hệ thống
             </p>
+            {storageMode === 'ephemeral' && (
+              <p className="mt-1 text-[11px] text-amber-300">
+                Chế độ Vercel tạm thời: cần bật Vercel Storage (Upstash Redis) để lưu cấu hình lâu dài.
+              </p>
+            )}
           </div>
           <button
             type="button"

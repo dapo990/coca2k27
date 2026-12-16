@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getSessionUserFromRequest } from '@/lib/server/auth';
+import { getGlobalSources } from '@/lib/server/db';
+import { sanitizeMoviesForPublic } from '@/lib/server/publicSanitize';
 import { fetchUnifiedCatalog } from '@/lib/sources/aggregator';
-import { DEFAULT_SOURCES } from '@/lib/sources/defaults';
 import { sanitizeSourcesInput } from '@/lib/sources/validate';
 import type { CatalogFilters } from '@/lib/types';
 
@@ -23,6 +25,10 @@ function sanitizeFilters(raw: unknown): CatalogFilters | undefined {
 }
 
 export async function GET(request: NextRequest) {
+  const user = await getSessionUserFromRequest(request);
+  const isAdmin = user?.role === 'admin';
+  const sources = await getGlobalSources();
+
   const sp = request.nextUrl.searchParams;
   const category = sp.get('category') || 'moi-cap-nhat';
   const page = Math.max(1, Number(sp.get('page') || 1) || 1);
@@ -35,12 +41,22 @@ export async function GET(request: NextRequest) {
     sortType: sp.get('sortType') || undefined,
   });
 
-  const result = await fetchUnifiedCatalog(DEFAULT_SOURCES, category, page, merge, filters);
+  const result = await fetchUnifiedCatalog(sources, category, page, merge, filters);
+  if (!isAdmin) {
+    return NextResponse.json({
+      ...result,
+      items: sanitizeMoviesForPublic(result.items, sources),
+      sourceStatuses: [],
+    });
+  }
   return NextResponse.json(result);
 }
 
 export async function POST(request: NextRequest) {
   try {
+    const user = await getSessionUserFromRequest(request);
+    const isAdmin = user?.role === 'admin';
+
     const body = (await request.json().catch(() => ({}))) as {
       sources?: unknown;
       category?: string;
@@ -48,13 +64,23 @@ export async function POST(request: NextRequest) {
       merge?: boolean;
       filters?: unknown;
     };
-    const sources = sanitizeSourcesInput(body.sources);
+    const sources =
+      isAdmin && body.sources
+        ? sanitizeSourcesInput(body.sources)
+        : await getGlobalSources();
     const category = body.category || 'moi-cap-nhat';
     const page = Math.max(1, Number(body.page || 1) || 1);
-    const merge = body.merge !== false;
+    const merge = isAdmin ? body.merge !== false : true;
     const filters = sanitizeFilters(body.filters);
 
     const result = await fetchUnifiedCatalog(sources, category, page, merge, filters);
+    if (!isAdmin) {
+      return NextResponse.json({
+        ...result,
+        items: sanitizeMoviesForPublic(result.items, sources),
+        sourceStatuses: [],
+      });
+    }
     return NextResponse.json(result);
   } catch (err) {
     return NextResponse.json(
