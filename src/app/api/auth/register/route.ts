@@ -5,14 +5,13 @@ import {
   getUserIndex,
   hashPassword,
   isReservedAdminUsername,
-  isValidUsername,
-  normalizeUsername,
   sanitizeUserCloudData,
   saveUserIndex,
   setSessionCookie,
   toPublicUser,
   userDataKey,
   userKey,
+  validateRegistrationUsername,
   type StoredUserRecord,
 } from '@/lib/server/auth';
 import { getStorageMode, kvGetJson, kvSetJson } from '@/lib/server/db';
@@ -26,19 +25,13 @@ export async function POST(request: NextRequest) {
       initialData?: unknown;
     };
 
-    const username = normalizeUsername(body.username || '');
+    const check = validateRegistrationUsername(body.username || '');
+    if (!check.ok) {
+      return NextResponse.json({ error: check.error }, { status: 400 });
+    }
+    const username = check.username;
     const password = String(body.password || '');
     const displayName = String(body.displayName || '').trim() || username;
-
-    if (!isValidUsername(username)) {
-      return NextResponse.json(
-        {
-          error:
-            'Tên đăng nhập dài 3–24 ký tự, chỉ gồm chữ thường, số hoặc dấu . _ -',
-        },
-        { status: 400 }
-      );
-    }
 
     if (password.length < 6) {
       return NextResponse.json(

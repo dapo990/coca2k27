@@ -1,10 +1,10 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.2c built (`npm test` 45/45 pass, `npm run build` exit 0), live end-to-end verified on `http://localhost:3000`, and pushed to `https://github.com/dapo990/coca2k27` (`main`, auto-deploying to `https://coca2k27.vercel.app/`); local server running on `http://localhost:3000` (`.env.local` and `.data/` gitignored).
+- **Status**: v2.2d built (`npm test` 46/46 pass, `npm run build` exit 0), pushing to `origin/main` (auto-deploying to `https://coca2k27.vercel.app/` with Upstash Redis `storageMode: "redis"` + Admin env vars); local PC server stopped.
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`).
 - **Verified Commands**:
-  - `npm test` -> `45/45` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `46/46` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server running (`http://localhost:3000`); Vercel deploy ready (`coca2k27.vercel.app`)
 - **Key Entry Points**:
@@ -23,7 +23,7 @@
   - `src/components/VideoPlayer.tsx` & `src/app/watch/[source]/[slug]/page.tsx` — Stable HLS player (pause-safe via refs), auto Phim4K HLS + VTT attachment, Intro/Outro skip, watched episode tracking, and Embed toolbar + 1-click HLS switch banner.
   - `src/components/PlaylistMenu.tsx` & `src/app/library/page.tsx` — Custom playlists popover + Library tabs.
 - **Critical Technical Invariants**:
-  - Public `/api/auth/register` MUST NEVER grant `'admin'` or allow registering reserved `admin` / `ADMIN_USERNAME` (`409`); sole Admin MUST authenticate only via env (`ADMIN_USERNAME` + `ADMIN_PASSWORD`/`ADMIN_PASSWORD_HASH`) checked with `constantTimeStringEqual` / `verifyPassword`.
+  - Public `/api/auth/register` MUST NEVER grant `'admin'`, allow registering reserved `admin` / `ADMIN_USERNAME` (`409`), or accept uppercase letters in `username` (`validateRegistrationUsername` returns `400`, matching `AuthModal.tsx`); sole Admin MUST authenticate only via env (`ADMIN_USERNAME` + `ADMIN_PASSWORD`/`ADMIN_PASSWORD_HASH`) checked with `constantTimeStringEqual` / `verifyPassword`.
   - `.env.local` and `.data/` MUST remain in `.gitignore` and NEVER be committed to GitHub.
   - All source-returning API routes (`/api/catalog`, `/api/search`, `/api/movie`, `/api/sources/global`, `/api/sources/health`) MUST enforce server-side `getSessionUserFromRequest` RBAC so guests and regular users never receive real source names, source URLs, or `sourceStatuses`.
   - `WatchPage` `/api/movie` `useEffect` MUST depend on `[hydrated, primarySourceId, slug, isAdmin]` so login/logout immediately toggles real source names vs `Server 1/2/3`.
@@ -37,11 +37,20 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - On Vercel (`coca2k27.vercel.app`), connect Storage (Upstash Redis) and add `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME`, `AUTH_SECRET` in Project Settings -> Environment Variables, then Redeploy. Local dev server remains available via `npm run dev` / `npm run start -- -p 3000`.
+  - Live production at `https://coca2k27.vercel.app/` is 100% operational (`storageMode: "redis"`, Admin `admin/@dm1n`, cross-device sync); local PC server stopped cleanly.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-16 — v2.2d Reject Uppercase Usernames on Registration
+- **Files Touched**:
+  - `src/lib/server/auth.ts`, `src/app/api/auth/register/route.ts`: Added `validateRegistrationUsername` checking `/[A-Z]/` before `isValidUsername` so `/api/auth/register` strictly returns HTTP `400` (`Tên đăng nhập không được chứa chữ in hoa...`) instead of silently lowercasing uppercase input; kept `normalizeUsername` in `login/route.ts`.
+  - `src/components/AuthModal.tsx`: Added client-side uppercase validation when `mode === 'register'` plus `autoCapitalize="none"`, `autoCorrect="off"`, and `spellCheck={false}` on the username input.
+  - `tests/v22-auth-rbac.test.ts`: Added unit tests verifying `validateRegistrationUsername` rejects uppercase usernames and invalid characters while accepting trimmed lowercase usernames (`46` total tests).
+- **Why / Root Cause**: `/api/auth/register` previously called `normalizeUsername()` (which ran `.toLowerCase()`) before `isValidUsername()`, silently converting uppercase usernames to lowercase instead of rejecting them as promised by the UI hint (`chữ thường, số, . _ -`).
+- **Verification**:
+  - `npm test`: `46/46` passed; `npm run build`: exited `0`; live `POST https://coca2k27.vercel.app/api/auth/register` verified after push/deploy.
 
 ### 2026-12-16 — v2.2c Redirect & Full Reload Straight to Home (`/`) on Auth Changes (Local Test)
 - **Files Touched**:

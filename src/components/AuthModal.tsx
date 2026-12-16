@@ -30,6 +30,15 @@ export function AuthModal() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (mode === 'register') {
+      const trimmedUser = username.trim();
+      if (/[A-Z]/.test(trimmedUser)) {
+        setErrorMsg(
+          'Tên đăng nhập không được chứa chữ in hoa (chỉ gồm chữ thường a–z, số hoặc dấu . _ -)'
+        );
+        return;
+      }
+    }
     setSubmitting(true);
     try {
       if (mode === 'login') {
@@ -118,6 +127,9 @@ export function AuthModal() {
                 type="text"
                 required
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="vd: minh2007 (chữ thường, số, . _ -)"

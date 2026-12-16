@@ -79,6 +79,27 @@ export function isValidUsername(username: string): boolean {
   return /^[a-z0-9_.-]{3,24}$/.test(username);
 }
 
+export function validateRegistrationUsername(
+  raw: string
+): { ok: true; username: string } | { ok: false; error: string } {
+  const trimmed = String(raw || '').trim();
+  if (/[A-Z]/.test(trimmed)) {
+    return {
+      ok: false,
+      error:
+        'Tên đăng nhập không được chứa chữ in hoa (chỉ gồm chữ thường a–z, số hoặc dấu . _ -)',
+    };
+  }
+  if (!isValidUsername(trimmed)) {
+    return {
+      ok: false,
+      error:
+        'Tên đăng nhập dài 3–24 ký tự, chỉ gồm chữ thường, số hoặc dấu . _ -',
+    };
+  }
+  return { ok: true, username: trimmed };
+}
+
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');

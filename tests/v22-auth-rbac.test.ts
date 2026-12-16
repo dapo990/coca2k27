@@ -9,6 +9,7 @@ import {
   normalizeUsername,
   signSessionToken,
   toPublicUser,
+  validateRegistrationUsername,
   verifyAdminLogin,
   verifyPassword,
   verifySessionToken,
@@ -105,6 +106,27 @@ test('public registration always returns user role & sole Admin authenticates on
     createdAt: 123,
   });
   assert.equal(forcedUser.role, 'user');
+});
+
+test('validateRegistrationUsername rejects uppercase letters and invalid formats', () => {
+  for (const bad of ['TestUser', 'ADMIN', 'Minh2007']) {
+    const res = validateRegistrationUsername(bad);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.ok(res.error.includes('chữ in hoa'));
+  }
+
+  for (const invalid of ['ab', 'bad name!', 'tiếngviệt']) {
+    assert.equal(validateRegistrationUsername(invalid).ok, false);
+  }
+
+  assert.deepEqual(validateRegistrationUsername('minh_2007'), {
+    ok: true,
+    username: 'minh_2007',
+  });
+  assert.deepEqual(validateRegistrationUsername(' user.test-1 '), {
+    ok: true,
+    username: 'user.test-1',
+  });
 });
 
 test('public sanitizer replaces KKPhim/Phim4K/NguonC with neutral Server 1/2/3 labels', () => {
