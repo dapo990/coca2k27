@@ -231,7 +231,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [isSourcesDrawerOpen, setSourcesDrawerOpen] = useState(false);
   const [isUsersDrawerOpen, setUsersDrawerOpen] = useState(false);
   const [pendingUsersCount, setPendingUsersCount] = useState(0);
-  const [siteSettings, setSiteSettings] = useState<SiteSettings>({ homeRowSort: 'random' });
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>({
+    homeRowSort: 'random',
+    playbackStrategy: 'save-vercel',
+    segmentProxyUrl: '',
+  });
   const [quickViewMovie, setQuickViewMovie] = useState<UnifiedMovie | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);

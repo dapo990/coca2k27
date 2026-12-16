@@ -250,11 +250,31 @@ test('sortHomeRowMovies, curateCollectionMovies(top-imdb), and sanitizeSiteSetti
 
   assert.deepEqual(sanitizeSiteSettings({ homeRowSort: 'imdb' }), {
     homeRowSort: 'imdb',
+    playbackStrategy: 'save-vercel',
+    segmentProxyUrl: '',
   });
   assert.deepEqual(sanitizeSiteSettings({ homeRowSort: 'invalid-mode' }), {
     homeRowSort: 'random',
+    playbackStrategy: 'save-vercel',
+    segmentProxyUrl: '',
   });
-  assert.deepEqual(sanitizeSiteSettings(null), { homeRowSort: 'random' });
+  assert.deepEqual(
+    sanitizeSiteSettings({
+      homeRowSort: 'year',
+      playbackStrategy: 'best-quality',
+      segmentProxyUrl: 'https://proxy.example.workers.dev/segment/',
+    }),
+    {
+      homeRowSort: 'year',
+      playbackStrategy: 'best-quality',
+      segmentProxyUrl: 'https://proxy.example.workers.dev',
+    }
+  );
+  assert.deepEqual(sanitizeSiteSettings(null), {
+    homeRowSort: 'random',
+    playbackStrategy: 'save-vercel',
+    segmentProxyUrl: '',
+  });
 });
 
 test('getMovieDedupKeys and allocateUniqueHomeRows prevent duplicate recommendations across all Home rows', () => {

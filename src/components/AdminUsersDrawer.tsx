@@ -15,7 +15,29 @@ import {
   X,
 } from 'lucide-react';
 import { useStore } from './StoreProvider';
-import type { AdminUserListItem, HomeRowSortMode, PublicUser } from '@/lib/types';
+import type {
+  AdminUserListItem,
+  HomeRowSortMode,
+  PlaybackStrategy,
+  PublicUser,
+} from '@/lib/types';
+
+const PLAYBACK_STRATEGY_OPTIONS: {
+  value: PlaybackStrategy;
+  label: string;
+  desc: string;
+}[] = [
+  {
+    value: 'save-vercel',
+    label: '0 MB qua Vercel (Khuyên dùng)',
+    desc: 'Ưu tiên nguồn HLS tải thẳng (KKPhim). Nguồn chặn CORS (Phim4K) tự chuyển Embed sạch để không tốn 10 GB Vercel nếu chưa gắn Cloudflare Worker.',
+  },
+  {
+    value: 'best-quality',
+    label: 'Ưu tiên chất lượng cao nhất',
+    desc: 'Luôn ưu tiên nguồn độ nét cao nhất (vd: Phim4K 1080p BluRay) và tự dùng Proxy nếu nguồn chặn CORS.',
+  },
+];
 
 const HOME_SORT_OPTIONS: {
   value: HomeRowSortMode;
@@ -76,6 +98,7 @@ export function AdminUsersDrawer() {
   const [adminUsername, setAdminUsername] = useState('');
   const [adminDisplayName, setAdminDisplayName] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
+  const [workerUrlDraft, setWorkerUrlDraft] = useState('');
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -110,8 +133,16 @@ export function AdminUsersDrawer() {
     setAdminUsername(user?.username || '');
     setAdminDisplayName(user?.displayName || '');
     setAdminPassword('');
+    setWorkerUrlDraft(siteSettings.segmentProxyUrl || '');
     loadUsers();
-  }, [isUsersDrawerOpen, isAdmin, loadUsers, user?.displayName, user?.username]);
+  }, [
+    isUsersDrawerOpen,
+    isAdmin,
+    loadUsers,
+    user?.displayName,
+    user?.username,
+    siteSettings.segmentProxyUrl,
+  ]);
 
   if (!isUsersDrawerOpen || !isAdmin) return null;
 
@@ -328,6 +359,58 @@ export function AdminUsersDrawer() {
       setNotice({
         type: 'err',
         text: err instanceof Error ? err.message : 'Lỗi lưu cài đặt trang chủ',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSelectPlaybackStrategy = async (strategy: PlaybackStrategy) => {
+    setNotice(null);
+    setBusyKey(`strategy:${strategy}`);
+    try {
+      await updateSiteSettings({ playbackStrategy: strategy });
+      setNotice({
+        type: 'ok',
+        text:
+          strategy === 'save-vercel'
+            ? 'Đã bật chế độ tối ưu 0 MB qua Vercel cho mọi tài khoản.'
+            : 'Đã bật chế độ ưu tiên chất lượng cao nhất.',
+      });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi lưu chế độ phát phim',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveWorkerUrl = async (nextUrl: string) => {
+    setNotice(null);
+    const trimmed = nextUrl.trim();
+    if (trimmed && !/^https?:\/\/.+/i.test(trimmed)) {
+      setNotice({
+        type: 'err',
+        text: 'URL Cloudflare Worker phải bắt đầu bằng https:// hoặc http://',
+      });
+      return;
+    }
+    setBusyKey('worker-url');
+    try {
+      const updated = await updateSiteSettings({ segmentProxyUrl: trimmed });
+      setWorkerUrlDraft(updated.segmentProxyUrl || '');
+      setNotice({
+        type: 'ok',
+        text: updated.segmentProxyUrl
+          ? 'Đã lưu Cloudflare Worker — kể cả Phim4K HLS giờ sẽ chạy 0 MB qua Vercel!'
+          : 'Đã xóa Cloudflare Worker ngoài, quay về chế độ tiết kiệm mặc định.',
+      });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi lưu URL Worker',
       });
     } finally {
       setBusyKey(null);
@@ -708,7 +791,8 @@ export function AdminUsersDrawer() {
               )}
             </>
           ) : tab === 'settings' ? (
-            <div className="rounded-xl border border-cinema-border bg-cinema-bg/70 p-4 space-y-3.5">
+            <>
+              <div className="rounded-xl border border-cinema-border bg-cinema-bg/70 p-4 space-y-3.5">
               <div className="space-y-1">
                 <h3 className="text-sm font-bold text-cinema-gold">
                   Sắp xếp các hàng phim trên trang chủ
@@ -763,6 +847,115 @@ export function AdminUsersDrawer() {
                 })}
               </div>
             </div>
+
+            <div className="mt-4 rounded-xl border border-cinema-border bg-cinema-bg/70 p-4 space-y-3.5">
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-cinema-gold">
+                  Chế độ phát &amp; tiết kiệm băng thông Vercel
+                </h3>
+                <p className="text-xs text-cinema-muted">
+                  Giữ hạn mức 10 GB Fast Origin Transfer/tháng của Vercel Free ở mức ~0 MB khi xem phim.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                {PLAYBACK_STRATEGY_OPTIONS.map((opt) => {
+                  const selected =
+                    (siteSettings.playbackStrategy || 'save-vercel') === opt.value;
+                  const saving = busyKey === `strategy:${opt.value}`;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      data-playback-strategy-option={opt.value}
+                      onClick={() => handleSelectPlaybackStrategy(opt.value)}
+                      className={`flex w-full items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-colors disabled:opacity-70 ${
+                        selected
+                          ? 'border-cinema-gold bg-cinema-gold/10'
+                          : 'border-cinema-border bg-cinema-surface/80 hover:border-cinema-gold/50'
+                      }`}
+                    >
+                      <div className="space-y-0.5">
+                        <p
+                          className={`text-sm font-semibold ${
+                            selected ? 'text-cinema-gold' : 'text-cinema-text'
+                          }`}
+                        >
+                          {opt.label}
+                        </p>
+                        <p className="text-xs text-cinema-muted">{opt.desc}</p>
+                      </div>
+                      <span
+                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                          selected
+                            ? 'border-cinema-gold bg-cinema-gold text-cinema-bg'
+                            : 'border-cinema-border bg-cinema-bg'
+                        }`}
+                      >
+                        {saving ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : selected ? (
+                          <Check className="h-3 w-3" />
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="border-t border-cinema-border/70 pt-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-cinema-text">
+                    Cloudflare Worker Proxy (tùy chọn — 0 MB Vercel cả cho Phim4K HLS)
+                  </p>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                      siteSettings.segmentProxyUrl
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-cinema-surface text-cinema-muted'
+                    }`}
+                  >
+                    {siteSettings.segmentProxyUrl
+                      ? 'Đang dùng Worker · 0 MB Vercel'
+                      : 'Chưa gắn Worker'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-cinema-muted">
+                  Deploy thư mục <code className="text-cinema-text">cloudflare-worker/</code> lên Cloudflare Workers (miễn phí, không giới hạn băng thông 10 GB) rồi dán URL vào đây.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="url"
+                    data-segment-proxy-input="true"
+                    value={workerUrlDraft}
+                    onChange={(e) => setWorkerUrlDraft(e.target.value)}
+                    placeholder="https://phimgop-segment-proxy.ten-cua-ban.workers.dev"
+                    className="min-w-0 flex-1 rounded-lg border border-cinema-border bg-cinema-surface px-3 py-2 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={Boolean(busyKey)}
+                    onClick={() => handleSaveWorkerUrl(workerUrlDraft)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-cinema-gold px-3.5 py-2 text-xs font-bold text-cinema-bg hover:bg-cinema-goldHover disabled:opacity-60"
+                  >
+                    {busyKey === 'worker-url' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>Lưu Worker</span>
+                  </button>
+                  {siteSettings.segmentProxyUrl && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => handleSaveWorkerUrl('')}
+                      className="rounded-lg border border-cinema-border px-3 py-2 text-xs text-cinema-muted hover:text-cinema-crimson"
+                    >
+                      Xóa
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+            </>
           ) : (
             <form
               onSubmit={handleSaveAdminProfile}

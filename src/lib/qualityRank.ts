@@ -100,6 +100,7 @@ export function scoreSourceDetailMatch(
     priority?: number;
     targetEpSlug?: string | null;
     targetEpName?: string;
+    preferDirectHls?: boolean;
   }
 ): number {
   let hasPlayable = false;
@@ -132,6 +133,7 @@ export function scoreSourceDetailMatch(
 
   return (
     parseQualityRank(match.quality) * 100 +
+    (options?.preferDirectHls && hasDirectM3u8 ? 3000 : 0) +
     (match.supportsHls || hasDirectM3u8 ? 600 : 0) +
     (hasDirectM3u8 ? 150 : 0) +
     (hasTargetEpisode ? 500 : 0) +
@@ -145,7 +147,7 @@ export function scoreSourceDetailMatch(
 export function sortSourceMatchesByBestQuality(
   matches: readonly SourceDetailMatch[],
   priorityMap?: Map<string, number>,
-  options?: { targetEpSlug?: string | null; targetEpName?: string }
+  options?: { targetEpSlug?: string | null; targetEpName?: string; preferDirectHls?: boolean }
 ): SourceDetailMatch[] {
   return [...matches].sort((a, b) => {
     const scoreA = scoreSourceDetailMatch(a, {
@@ -166,6 +168,7 @@ export function pickBestSourceMatch(
     priorityMap?: Map<string, number>;
     targetEpSlug?: string | null;
     targetEpName?: string;
+    preferDirectHls?: boolean;
   }
 ): SourceDetailMatch | undefined {
   const sorted = sortSourceMatchesByBestQuality(matches, options?.priorityMap, options);

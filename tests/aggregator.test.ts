@@ -425,4 +425,13 @@ test('parseQualityFromResolution & parseQualityFromReleaseTitle resolve real str
   });
   assert.equal(picked?.sourceId, 'phim4k');
   assert.equal(picked?.quality, '1080p BluRay');
+
+  const pickedSaveVercel = pickBestSourceMatch(
+    [oppenheimerKk, oppenheimer4k, oppenheimerNc],
+    {
+      priorityMap: pMap,
+      preferDirectHls: true,
+    }
+  );
+  assert.equal(pickedSaveVercel?.sourceId, 'kkphim');
 });

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DEFAULT_SOURCES } from '@/lib/sources/defaults';
 import type {
   HomeRowSortMode,
+  PlaybackStrategy,
   SiteSettings,
   SourceConfig,
   StorageBackendMode,
@@ -13,6 +14,8 @@ const GLOBAL_SETTINGS_KEY = 'phimgop:global:settings';
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   homeRowSort: 'random',
+  playbackStrategy: 'save-vercel',
+  segmentProxyUrl: '',
 };
 
 const VALID_HOME_SORTS = new Set<HomeRowSortMode>([
@@ -22,6 +25,27 @@ const VALID_HOME_SORTS = new Set<HomeRowSortMode>([
   'name',
 ]);
 
+const VALID_PLAYBACK_STRATEGIES = new Set<PlaybackStrategy>([
+  'save-vercel',
+  'best-quality',
+]);
+
+export function sanitizeSegmentProxyUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '').replace(/\/segment$/i, '');
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return '';
+  }
+}
+
 export function sanitizeSiteSettings(raw: unknown): SiteSettings {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const mode =
@@ -29,7 +53,17 @@ export function sanitizeSiteSettings(raw: unknown): SiteSettings {
     VALID_HOME_SORTS.has(obj.homeRowSort as HomeRowSortMode)
       ? (obj.homeRowSort as HomeRowSortMode)
       : DEFAULT_SITE_SETTINGS.homeRowSort;
-  return { homeRowSort: mode };
+  const strategy =
+    typeof obj.playbackStrategy === 'string' &&
+    VALID_PLAYBACK_STRATEGIES.has(obj.playbackStrategy as PlaybackStrategy)
+      ? (obj.playbackStrategy as PlaybackStrategy)
+      : DEFAULT_SITE_SETTINGS.playbackStrategy;
+  const segmentProxyUrl = sanitizeSegmentProxyUrl(obj.segmentProxyUrl);
+  return {
+    homeRowSort: mode,
+    playbackStrategy: strategy,
+    segmentProxyUrl,
+  };
 }
 
 function getRedisCreds(): { url: string; token: string } | null {
@@ -185,17 +219,33 @@ export async function saveGlobalSources(sources: SourceConfig[]): Promise<Source
 }
 
 export async function getSiteSettings(): Promise<SiteSettings> {
+  const envWorker = sanitizeSegmentProxyUrl(process.env.NEXT_PUBLIC_SEGMENT_PROXY_URL);
   try {
     const saved = await kvGetJson<unknown>(GLOBAL_SETTINGS_KEY);
-    if (saved) return sanitizeSiteSettings(saved);
+    if (saved) {
+      const clean = sanitizeSiteSettings(saved);
+      if (!clean.segmentProxyUrl && envWorker) {
+        return { ...clean, segmentProxyUrl: envWorker };
+      }
+      return clean;
+    }
   } catch {
     // Fallback cleanly to defaults
   }
-  return { ...DEFAULT_SITE_SETTINGS };
+  return {
+    ...DEFAULT_SITE_SETTINGS,
+    segmentProxyUrl: envWorker || '',
+  };
 }
 
 export async function saveSiteSettings(input: unknown): Promise<SiteSettings> {
-  const clean = sanitizeSiteSettings(input);
+  const current = await getSiteSettings();
+  const patch =
+    input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+  const clean = sanitizeSiteSettings({
+    ...current,
+    ...patch,
+  });
   await kvSetJson(GLOBAL_SETTINGS_KEY, clean);
   return clean;
 }

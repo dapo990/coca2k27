@@ -150,6 +150,12 @@ function analyzeBlock(blockLines: string[], finalUrl: string) {
   return { lines: blockLines, prefixes, segCount };
 }
 
+function buildManifestProxyUrl(absUrl: string, options: RewriteHlsOptions): string {
+  return `${options.proxyBase}?url=${encodeURIComponent(absUrl)}&stripAds=${
+    options.stripAds ? '1' : '0'
+  }&proxySegments=${options.proxySegments ? '1' : '0'}`;
+}
+
 function rewriteTagUri(
   line: string,
   finalUrl: string,
@@ -194,7 +200,10 @@ export function rewriteM3u8Manifest(
 
     if (line.startsWith('#EXT-X-MEDIA:')) {
       if (!line.includes('URI="')) return rawLine;
-      return rewriteTagUri(rawLine, finalUrl, options.proxyBase);
+      return rawLine.replace(/URI="([^"]+)"/g, (_, rawUri: string) => {
+        const abs = resolveHlsUrl(finalUrl, rawUri);
+        return `URI="${buildManifestProxyUrl(abs, options)}"`;
+      });
     }
 
     if (line.startsWith('#')) {
@@ -204,7 +213,7 @@ export function rewriteM3u8Manifest(
     const absUrl = resolveHlsUrl(finalUrl, line);
     if (expectVariantUri || line.toLowerCase().includes('.m3u8')) {
       expectVariantUri = false;
-      return `${options.proxyBase}?url=${encodeURIComponent(absUrl)}`;
+      return buildManifestProxyUrl(absUrl, options);
     }
 
     if (options.proxySegments) {

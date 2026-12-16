@@ -19,7 +19,7 @@ import { ImdbBadge } from '@/components/ImdbBadge';
 import { PlaylistMenu } from '@/components/PlaylistMenu';
 import { useStore } from '@/components/StoreProvider';
 import { VideoPlayer } from '@/components/VideoPlayer';
-import { pickBestSourceMatch } from '@/lib/qualityRank';
+import { pickBestSourceMatch, sortSourceMatchesByBestQuality } from '@/lib/qualityRank';
 import { buildCanonicalKey } from '@/lib/sources/aggregator';
 import { normalizeEpisodeWatchKey } from '@/lib/watchUtils';
 import type { EpisodeItem, SourceDetailMatch, UnifiedMovieDetail } from '@/lib/types';
@@ -78,6 +78,7 @@ export default function WatchPage({
     setAuthModalOpen,
     isAdmin,
     sources,
+    siteSettings,
     history,
     prefs,
     upsertHistory,
@@ -103,6 +104,11 @@ export default function WatchPage({
   const [resolvedHlsUrl, setResolvedHlsUrl] = useState<string | null>(null);
   const [epFilter, setEpFilter] = useState('');
   const [epWatchFilter, setEpWatchFilter] = useState<'all' | 'unwatched'>('all');
+
+  const hasExternalWorker = Boolean(siteSettings.segmentProxyUrl?.trim());
+  const preferDirectHls =
+    (siteSettings.playbackStrategy ?? 'save-vercel') === 'save-vercel' &&
+    !hasExternalWorker;
 
   useEffect(() => {
     if (!hydrated || authLoading) return;
@@ -145,9 +151,9 @@ export default function WatchPage({
         const saved = history.find((h) => h.canonicalKey === cKey || h.slug === slug);
         const targetEpSlug = requestedEp || saved?.episodeSlug || null;
 
-        // Default to the best-quality playable source match (quality + HLS + requested episode)
+        // Default to the best-quality playable source match (prioritizing direct HLS when saving Vercel bandwidth)
         const initialMatch =
-          pickBestSourceMatch(data.matches, { targetEpSlug }) ||
+          pickBestSourceMatch(data.matches, { targetEpSlug, preferDirectHls }) ||
           data.matches.find((m) => m.servers.length > 0) ||
           data.matches[0];
 
@@ -188,14 +194,22 @@ export default function WatchPage({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, authLoading, user?.id, primarySourceId, slug, isAdmin]);
+  }, [hydrated, authLoading, user?.id, primarySourceId, slug, isAdmin, preferDirectHls]);
+
+  const sortedMatches: SourceDetailMatch[] = useMemo(() => {
+    if (!detail) return [];
+    return sortSourceMatchesByBestQuality(detail.matches, undefined, {
+      targetEpSlug: activeEpSlug || requestedEp || null,
+      preferDirectHls,
+    });
+  }, [detail, activeEpSlug, requestedEp, preferDirectHls]);
 
   const activeMatch: SourceDetailMatch | undefined = useMemo(() => {
     if (!detail) return undefined;
     return (
-      detail.matches.find((m) => m.sourceId === activeSourceId) || detail.matches[0]
+      sortedMatches.find((m) => m.sourceId === activeSourceId) || sortedMatches[0]
     );
-  }, [detail, activeSourceId]);
+  }, [detail, sortedMatches, activeSourceId]);
 
   const activeServer = activeMatch?.servers[activeServerIdx] || activeMatch?.servers[0];
 
@@ -558,7 +572,7 @@ export default function WatchPage({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {detail.matches.map((match, idx) => {
+          {sortedMatches.map((match, idx) => {
             const isSelected = match.sourceId === activeMatch?.sourceId;
             const isBestSource = idx === 0;
             const epCount = match.servers[0]?.episodes.length || 0;

@@ -24,6 +24,10 @@ import {
   X,
 } from 'lucide-react';
 import { pickHighestHlsLevel } from '@/lib/qualityRank';
+import {
+  createSmartHlsLoaderClass,
+  normalizeWorkerSegmentBase,
+} from '@/lib/hlsTransport';
 import { shiftVttTimestamps, srtToVtt } from '@/lib/subtitles';
 import { shouldTriggerOutroSkip } from '@/lib/watchUtils';
 import { useStore } from './StoreProvider';
@@ -82,7 +86,7 @@ export function VideoPlayer({
   onNextEpisode,
   onSwitchSourceSuggestion,
 }: VideoPlayerProps) {
-  const { prefs, updatePrefs } = useStore();
+  const { prefs, updatePrefs, siteSettings } = useStore();
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -99,6 +103,11 @@ export function VideoPlayer({
   prefsRef.current = prefs;
 
   const [mode, setMode] = useState<'hls' | 'embed'>('hls');
+  const [segmentDelivery, setSegmentDelivery] = useState<
+    'direct' | 'worker-proxy' | 'proxy-fallback' | 'proxy-forced'
+  >(() => (prefs.forceProxySegments ? 'proxy-forced' : 'direct'));
+  const [allowVercelProxyForEp, setAllowVercelProxyForEp] = useState<boolean>(false);
+  const [zeroVercelEmbedActive, setZeroVercelEmbedActive] = useState<boolean>(false);
   const [resolvedM3u8, setResolvedM3u8] = useState<string | null>(null);
   const [resolvingStream, setResolvingStream] = useState<boolean>(false);
   const [levels, setLevels] = useState<{ index: number; label: string }[]>([]);
@@ -126,11 +135,20 @@ export function VideoPlayer({
   const activeM3u8 = episode?.linkM3u8 || resolvedM3u8;
   const hasM3u8 = Boolean(activeM3u8);
   const hasEmbed = Boolean(episode?.linkEmbed);
+  const externalWorkerSegmentBase = normalizeWorkerSegmentBase(siteSettings.segmentProxyUrl);
+  const saveVercelNoProxy =
+    (siteSettings.playbackStrategy ?? 'save-vercel') === 'save-vercel' &&
+    !externalWorkerSegmentBase;
 
   useEffect(() => {
     setDraftIntroSec(introSec);
     setDraftOutroSec(outroSec);
   }, [introSec, outroSec]);
+
+  useEffect(() => {
+    setAllowVercelProxyForEp(false);
+    setZeroVercelEmbedActive(false);
+  }, [episode?.slug, episode?.linkM3u8, episode?.linkEmbed, sourceName]);
 
   useEffect(() => {
     setErrorMsg(null);
@@ -141,6 +159,7 @@ export function VideoPlayer({
 
     if (episode?.linkM3u8) {
       setResolvedM3u8(null);
+      setZeroVercelEmbedActive(false);
       setResolvingStream(false);
       onResolvedStream?.(episode.linkM3u8);
       setMode('hls');
@@ -151,6 +170,15 @@ export function VideoPlayer({
     onResolvedStream?.(null);
 
     if (episode?.linkEmbed && episode.linkEmbed.includes('streamvsmov')) {
+      // Zero-Vercel Bandwidth mode without external Worker: skip /api/resolve-stream + /api/proxy/segment for CORS-blocked embed streams
+      if (saveVercelNoProxy && !prefs.forceProxySegments && !allowVercelProxyForEp) {
+        setResolvingStream(false);
+        setZeroVercelEmbedActive(true);
+        setMode('embed');
+        return;
+      }
+
+      setZeroVercelEmbedActive(false);
       let cancelled = false;
       setResolvingStream(true);
       setMode('hls');
@@ -212,11 +240,20 @@ export function VideoPlayer({
     }
 
     setResolvingStream(false);
+    setZeroVercelEmbedActive(false);
     if (episode?.linkEmbed) {
       setMode('embed');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [episode?.slug, episode?.linkM3u8, episode?.linkEmbed, sourceName]);
+  }, [
+    episode?.slug,
+    episode?.linkM3u8,
+    episode?.linkEmbed,
+    sourceName,
+    saveVercelNoProxy,
+    prefs.forceProxySegments,
+    allowVercelProxyForEp,
+  ]);
 
   // Sync playbackRate / volume / muted imperatively without re-initializing hls.js
   useEffect(() => {
@@ -242,11 +279,21 @@ export function VideoPlayer({
     setLevels([]);
     setCurrentLevel(-1);
 
+    const useFullProxy = Boolean(prefs.forceProxySegments);
+    const useServerSegmentProxyInManifest = useFullProxy && !externalWorkerSegmentBase;
     const streamSrc = prefs.proxyHls
       ? `/api/proxy/hls?url=${encodeURIComponent(activeM3u8)}&stripAds=${
           prefs.stripAds ? '1' : '0'
-        }&proxySegments=1`
+        }&proxySegments=${useServerSegmentProxyInManifest ? '1' : '0'}`
       : activeM3u8;
+
+    setSegmentDelivery(
+      prefs.proxyHls && useFullProxy
+        ? externalWorkerSegmentBase
+          ? 'worker-proxy'
+          : 'proxy-forced'
+        : 'direct'
+    );
 
     let appliedResume = false;
     const tryApplyInitialSeek = () => {
@@ -275,10 +322,38 @@ export function VideoPlayer({
     };
 
     if (Hls.isSupported()) {
+      const effectiveSegmentProxyBase = externalWorkerSegmentBase || '/api/proxy/segment';
+      const allowVercelOrWorkerFallback =
+        Boolean(externalWorkerSegmentBase) ||
+        !saveVercelNoProxy ||
+        allowVercelProxyForEp ||
+        !hasEmbed;
+
+      const hlsLoader =
+        prefs.proxyHls && (!useFullProxy || Boolean(externalWorkerSegmentBase))
+          ? createSmartHlsLoaderClass(Hls.DefaultConfig.loader, {
+              state: {
+                useProxyFallback: useFullProxy && Boolean(externalWorkerSegmentBase),
+              },
+              segmentProxyBase: effectiveSegmentProxyBase,
+              allowProxyFallback: allowVercelOrWorkerFallback,
+              onFallbackToProxy: () =>
+                setSegmentDelivery(
+                  externalWorkerSegmentBase ? 'worker-proxy' : 'proxy-fallback'
+                ),
+              onDirectBlocked: () => {
+                if (hasEmbed) {
+                  setZeroVercelEmbedActive(true);
+                  setMode('embed');
+                }
+              },
+            })
+          : undefined;
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
         maxBufferLength: 45,
+        ...(hlsLoader ? { loader: hlsLoader } : {}),
       });
       hlsRef.current = hls;
 
@@ -322,19 +397,42 @@ export function VideoPlayer({
     }
 
     if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      let fellBackNative = false;
       video.src = streamSrc;
       const onLoaded = () => {
         tryApplyInitialSeek();
         video.play().catch(() => {});
       };
+      const onNativeError = () => {
+        if (prefs.proxyHls && !useFullProxy && !fellBackNative) {
+          fellBackNative = true;
+          setSegmentDelivery('proxy-fallback');
+          video.src = `/api/proxy/hls?url=${encodeURIComponent(activeM3u8)}&stripAds=${
+            prefs.stripAds ? '1' : '0'
+          }&proxySegments=1`;
+        }
+      };
       video.addEventListener('loadedmetadata', onLoaded);
+      video.addEventListener('error', onNativeError);
       return () => {
         video.removeEventListener('loadedmetadata', onLoaded);
+        video.removeEventListener('error', onNativeError);
       };
     }
 
     setErrorMsg('Trình duyệt không hỗ trợ phát HLS.');
-  }, [resolvingStream, mode, activeM3u8, prefs.proxyHls, prefs.stripAds]);
+  }, [
+    resolvingStream,
+    mode,
+    activeM3u8,
+    prefs.proxyHls,
+    prefs.forceProxySegments,
+    prefs.stripAds,
+    externalWorkerSegmentBase,
+    saveVercelNoProxy,
+    allowVercelProxyForEp,
+    hasEmbed,
+  ]);
 
   // Rebuild shifted VTT blob URL whenever baseVtt or offset changes
   useEffect(() => {
@@ -765,15 +863,36 @@ export function VideoPlayer({
 
               <button
                 type="button"
-                onClick={() => updatePrefs({ proxyHls: !prefs.proxyHls })}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium ${
-                  prefs.proxyHls
-                    ? 'border-cinema-gold/40 bg-cinema-gold/10 text-cinema-gold'
-                    : 'border-cinema-border text-cinema-muted'
+                data-hls-delivery={segmentDelivery}
+                onClick={() =>
+                  updatePrefs({
+                    proxyHls: true,
+                    forceProxySegments: !prefs.forceProxySegments,
+                  })
+                }
+                title={
+                  segmentDelivery === 'worker-proxy'
+                    ? 'Đang tải phân đoạn video qua Cloudflare Worker ngoài (0 MB Fast Origin Transfer trên Vercel).'
+                    : segmentDelivery === 'proxy-forced'
+                      ? 'Đang ép toàn bộ video đi qua Vercel Proxy. Bấm để chuyển sang tải trực tiếp tiết kiệm băng thông.'
+                      : segmentDelivery === 'proxy-fallback'
+                        ? 'Nguồn này chặn tải trực tiếp nên đã tự động chuyển sang Vercel Proxy. Bấm để ép Proxy cố định.'
+                        : 'Chỉ lọc quảng cáo .m3u8 qua server; video tải thẳng từ CDN gốc để đạt 0 MB Fast Origin Transfer trên Vercel.'
+                }
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium transition-colors ${
+                  segmentDelivery === 'direct' || segmentDelivery === 'worker-proxy'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                    : 'border-cinema-gold/40 bg-cinema-gold/10 text-cinema-gold'
                 }`}
               >
                 <RefreshCw className="h-3 w-3" />
-                Proxy phát
+                {segmentDelivery === 'worker-proxy'
+                  ? 'Worker · 0 MB Vercel'
+                  : segmentDelivery === 'proxy-forced'
+                    ? 'Ép Proxy Vercel'
+                    : segmentDelivery === 'proxy-fallback'
+                      ? 'Proxy Vercel tự động'
+                      : 'Trực tiếp · 0 MB Vercel'}
               </button>
 
               <button
@@ -817,19 +936,44 @@ export function VideoPlayer({
           )}
 
           {mode === 'embed' && (
-            <button
-              type="button"
-              onClick={() => updatePrefs({ sandboxEmbed: !prefs.sandboxEmbed })}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium ${
-                prefs.sandboxEmbed
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
-                  : 'border-cinema-crimson/40 bg-cinema-crimson/10 text-cinema-crimson'
-              }`}
-              title="Bật để chặn hoàn toàn popup quảng cáo trong iframe; tắt nếu player yêu cầu mở toàn quyền"
-            >
-              <Shield className="h-3.5 w-3.5" />
-              {prefs.sandboxEmbed ? 'Đang chặn popup iframe' : 'Iframe mở rộng'}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => updatePrefs({ sandboxEmbed: !prefs.sandboxEmbed })}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium ${
+                  prefs.sandboxEmbed
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                    : 'border-cinema-crimson/40 bg-cinema-crimson/10 text-cinema-crimson'
+                }`}
+                title="Bật để chặn hoàn toàn popup quảng cáo trong iframe; tắt nếu player yêu cầu mở toàn quyền"
+              >
+                <Shield className="h-3.5 w-3.5" />
+                {prefs.sandboxEmbed ? 'Đang chặn popup iframe' : 'Iframe mở rộng'}
+              </button>
+
+              {zeroVercelEmbedActive && (
+                <>
+                  <span
+                    data-zero-vercel-embed="true"
+                    title="Đang phát Embed sạch để không tốn 10 GB Fast Origin Transfer của Vercel."
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-400"
+                  >
+                    0 MB Vercel · Embed sạch
+                  </span>
+                  {episode.linkEmbed?.includes('streamvsmov') && (
+                    <button
+                      type="button"
+                      onClick={() => setAllowVercelProxyForEp(true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-cinema-gold/40 bg-cinema-gold/10 px-2.5 py-1 font-medium text-cinema-gold hover:bg-cinema-gold hover:text-cinema-bg transition-colors"
+                      title="Chuyển tập này sang HLS sạch QC + tua Intro/Outro (sẽ dùng Vercel Proxy nếu chưa gắn Cloudflare Worker)."
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Bật HLS (Proxy)
+                    </button>
+                  )}
+                </>
+              )}
+            </>
           )}
         </div>
 

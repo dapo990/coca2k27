@@ -1,13 +1,14 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.7c committed & pushed to `origin/main` (`npm test` 56/56 pass, `npm run build` exit 0; live end-to-end verified on `http://localhost:3000` with `0` console errors across uniform `190x380px` / `170x308px` card sizing, real `.m3u8` / BluRay release probing selecting `Phim4K · 1080p BluRay · HLS`, and highest HLS level default; `.env.local` and `.data/` gitignored).
-- **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`).
+- **Status**: v2.9 (Zero-Vercel-Bandwidth Architecture) committed & pushed to `origin/main` (`npm test` 59/59 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified KKPhim `Trực tiếp · 0 MB Vercel`, Phim4K `0 MB Vercel · Embed sạch`, and local Cloudflare Worker `Worker · 0 MB Vercel` all with `0` `/api/proxy/segment` calls & `0` console/page errors; `.env.local` and `.data/` gitignored).
+- **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
-  - `npm test` -> `56/56` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `59/59` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
-  - `npm run start -- -p 3000` -> Local production server running (`http://localhost:3000`); Vercel deploy ready (`coca2k27.vercel.app`)
+  - `npm run start -- -p 3000` -> Local production server running on `http://localhost:3000`; Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
+  - `src/lib/{hls,hlsTransport,qualityRank,types}.ts`, `src/lib/server/db.ts`, `src/components/{VideoPlayer,AdminUsersDrawer,StoreProvider}.tsx`, `src/app/watch/[source]/[slug]/page.tsx`, `cloudflare-worker/{src/index.js,wrangler.toml,README.md}` — Smart Direct-First HLS (`proxySegments=0`, client fake-PNG TS stripping, seamless Worker/Proxy fallback), global `SiteSettings.playbackStrategy` (`'save-vercel'` default | `'best-quality'`) & `segmentProxyUrl` (`NEXT_PUBLIC_SEGMENT_PROXY_URL` fallback, Admin UI editor), `preferDirectHls` ranking for zero-Vercel playback (`KKPhim` direct HLS + clean `Embed` for CORS-blocked `Phim4K` unless Worker/override enabled), and ready-to-deploy Cloudflare Worker (`/segment?url=...` + `/health`).
   - `src/lib/qualityRank.ts`, `src/lib/streamResolver.ts`, `src/lib/sources/aggregator.ts`, `src/app/api/movie/route.ts`, `src/lib/types.ts`, `src/app/watch/[source]/[slug]/page.tsx`, `src/components/VideoPlayer.tsx` — Quality ranking + stream resolution/release-title parsers (`parseQualityRank`, `parseQualityFromResolution`, `parseQualityFromReleaseTitle`, `scoreMovieSourceRef`, `scoreSourceDetailMatch`, `sortSourceMatchesByBestQuality`, `pickBestSourceMatch`, `pickHighestHlsLevel`), parallel `.m3u8`/embed stream probing in `fetchUnifiedDetail` (`probeStreamQuality: !previewOnly`, cached 10 min via `apiCache`), default best-source auto-selection + `Tốt nhất` badge on Watch, and highest-resolution default `hls.startLevel`/`currentLevel`.
   - `src/lib/server/db.ts`, `src/lib/server/auth.ts`, `src/lib/server/publicSanitize.ts`, `src/app/api/auth/*`, `src/app/api/admin/{users,profile}/route.ts`, `src/app/api/settings/route.ts`, `src/app/api/user/data/route.ts`, `src/app/api/sources/global/route.ts` — Dual storage (`kvGetJson`/`kvSetJson`/`kvDelete` across Upstash Redis + local `.data/phimgop-db.json`), `HttpOnly` HMAC-SHA256 sessions, `pending`/`approved` public registration workflow, Admin user CRUD + self-profile override (`ADMIN_OVERRIDE_KEY`), global `SiteSettings` (`phimgop:global:settings` with `homeRowSort`: `random` | `imdb` | `year` | `name`), strict `canUserAccessPlayback` gate on `/api/movie`, `/api/resolve-stream`, and `/api/proxy/*`, and server-side RBAC stripping source names for non-admins.
   - `src/lib/homeDiscovery.ts`, `src/lib/sources/aggregator.ts`, `src/components/{AuthModal,AdminUsersDrawer,StoreProvider,Navbar,NetflixMovieRow,TopTrendingRail,SourcesDrawer,QuickViewModal,HoverTrailerOverlay}.tsx`, `src/app/{page,layout,browse/[category]/page,watch/[source]/[slug]/page,library/page}.tsx` — 39 Home sections (`top-imdb`, `oscar-winners`, `festival-awards`, `marvel-studios`, `dc-studios`, `studio-ghibli`, `disney-pixar`, `dreamworks`, `a24-studio`, `hong-kong`, `tvb-series`, `tv-shows`, countries/types, and all 20 `MOVIE_GENRES`), Netflix-grade format/release/short-special/season classifiers (`isSeriesMovie`, `isUnreleasedOrTrailer`, `isShortSpecial`, `limitSeriesSeasons`), `allocateUniqueHomeRows` with `±1`-year & season-alias dedup, `phim-bo`/`phim-le` purity, Admin 3-tab drawer, PhimGộp logo full reload, and Watch login-required gate.
@@ -32,7 +33,8 @@
   - `WatchPage` `/api/movie` `useEffect` MUST depend on `[hydrated, primarySourceId, slug, isAdmin]` so login/logout immediately toggles real source names vs `Server 1/2/3`.
   - `AuthModal.tsx` MUST keep `<form onSubmit={(e) => e.preventDefault()} noValidate>` + `<button type="button">` and defer `.focus()` with `requestAnimationFrame` on `Enter` so trailing `keypress` / implicit form submission never skips `displayName` or triggers premature validation when advancing fields.
   - `StoreProvider.tsx` MUST flush pending user cloud data before calling `POST /api/auth/logout`, wipe personal `localStorage` keys (`history`, `favorites`, `watchedMap`, `playlists`, `skipConfig`, `sources`) on logout, and call `reloadToHome()` (full page load to `/`) after `login`, `register`, and `logout`.
-  - `VideoPlayer.tsx` HLS setup `useEffect` MUST depend ONLY on `[resolvingStream, mode, activeM3u8, prefs.proxyHls, prefs.stripAds]` so pausing/seeking/progress updates never reload `hls.js`.
+  - `saveSiteSettings` in `src/lib/server/db.ts` MUST merge incoming partial patches with `await getSiteSettings()` before `sanitizeSiteSettings(...)` so editing `homeRowSort` never clears `playbackStrategy` or `segmentProxyUrl`.
+  - `VideoPlayer.tsx` HLS setup `useEffect` MUST depend ONLY on `[resolvingStream, mode, activeM3u8, prefs.proxyHls, prefs.forceProxySegments, prefs.stripAds, externalWorkerSegmentBase, saveVercelNoProxy, allowVercelProxyForEp, hasEmbed]` (NEVER `segmentDelivery`) so auto-fallback/pausing/seeking/progress updates never reload `hls.js`. Also slice `ArrayBuffer` after `stripDisguisedTsHeader` (`cleanBytes.buffer.slice(cleanBytes.byteOffset, ...)`).
   - `/api/proxy/segment` MUST run `stripDisguisedTsHeader` so VSMov's 498-byte fake PNG headers are stripped to valid `video/mp2t` (`0x47`).
   - `HeroBanner.tsx` idle background trailer MUST start muted (`mute=1`, `enablejsapi=1`) so browser autoplay policies never block it, and toggle mute via YouTube `postMessage` without reloading the iframe.
   - `src/app/page.tsx` hover leave MUST only clear countdown timers/`hoverTarget` and NEVER close `spotlightMovie` (since hiding the catalog triggers `mouseleave` on the card). Also keep `heroMovies` and `topTrending` memoized so hovers never re-shuffle cards.
@@ -41,11 +43,32 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Local server remains available at `http://localhost:3000`.
+  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. After deploying `cloudflare-worker/` on Cloudflare, paste its `https://...workers.dev` URL into Admin Settings on the live site for 0 MB Vercel transfer on Phim4K HLS.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-16 — v2.9 Zero-Vercel-Bandwidth Playback, Admin Controls & Cloudflare Worker (Local Test)
+- **Files Touched**:
+  - `src/lib/types.ts`, `src/lib/server/db.ts`, `src/components/StoreProvider.tsx`: Added `PlaybackStrategy` (`'save-vercel'` default | `'best-quality'`) and `segmentProxyUrl` (`NEXT_PUBLIC_SEGMENT_PROXY_URL` fallback) to `SiteSettings`; added `sanitizeSegmentProxyUrl` and partial-merge persistence in `saveSiteSettings`.
+  - `src/lib/qualityRank.ts`, `src/app/watch/[source]/[slug]/page.tsx`: Added `preferDirectHls` option to `scoreSourceDetailMatch` / `sortSourceMatchesByBestQuality` / `pickBestSourceMatch` so `save-vercel` without an external Worker defaults to direct-CORS HLS sources (`KKPhim`/`OPhim`) over CORS-blocked `Phim4K`.
+  - `src/lib/hlsTransport.ts`, `src/components/VideoPlayer.tsx`: Added `normalizeWorkerSegmentBase`, `allowProxyFallback`, and `onDirectBlocked`; in `save-vercel` mode without a Worker, CORS-blocked `streamvsmov` defaults directly to sandboxed Embed (`0 MB Vercel · Embed sạch` + 1-click `Bật HLS (Proxy)` override) and direct-blocked HLS segments cleanly fall back to Embed; when Worker URL is set, segment traffic routes through Cloudflare Worker (`Worker · 0 MB Vercel`).
+  - `src/components/AdminUsersDrawer.tsx`: Added `Chế độ phát & tiết kiệm băng thông Vercel` (`save-vercel` vs `best-quality`) and `Cloudflare Worker Proxy` URL input/save/clear UI in the Admin settings tab.
+  - `cloudflare-worker/{src/index.js,wrangler.toml,README.md}`: Created standalone Cloudflare Worker implementing SSRF-safe `/segment?url=...` + `/health`, CORS headers, and disguised PNG/GIF/JPEG/BMP MPEG-TS stripping.
+  - `tests/{hls-security,aggregator,v18-home-rows}.test.ts`: Added unit tests for `normalizeWorkerSegmentBase`, `allowProxyFallback: false`, `preferDirectHls`, and `sanitizeSiteSettings`.
+- **Why / Root Cause**: Vercel Free's 10 GB/month `Fast Origin Transfer` quota was consumed by `/api/proxy/segment` (~1.5–3 GB per film) whenever CORS-blocked sources like Phim4K proxied video segments through Vercel.
+- **Verification**: `npm test` (`59/59` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000` (`Oppenheimer`): KKPhim auto-selected as `Trực tiếp · 0 MB Vercel` (`47/48` & `30/31` direct CDN `.ts` HTTP `200`, `0` `/api/proxy/segment`), Phim4K defaulted to `0 MB Vercel · Embed sạch` (`0` `/api/resolve-stream`, `0` `/api/proxy/segment`), Admin settings persisted cleanly, `0` console/page errors.
+
+### 2026-12-16 — v2.8 Smart Direct-First HLS Bandwidth Optimization (Local Test)
+- **Files Touched**:
+  - `src/lib/hls.ts`: Added `buildManifestProxyUrl` so `stripAds` and `proxySegments` propagate into nested variant `.m3u8` and `#EXT-X-MEDIA` URLs.
+  - `src/lib/types.ts`, `src/lib/sources/defaults.ts`: Added `forceProxySegments?: boolean` (default `false`) to `PlayerPrefs`.
+  - `src/lib/hlsTransport.ts`: Created `isExternalSegmentUrl`, `buildSegmentProxyUrl`, and `createSmartHlsLoaderClass` (`hls.js` loader wrapper keeping `/api/proxy/hls` manifest requests direct, downloading external `.ts`/key segments direct-first with client-side fake-PNG header stripping, and falling back once to `/api/proxy/segment` on error/timeout without reloading `hls.js`).
+  - `src/components/VideoPlayer.tsx`: Wired `proxySegments=0` + `createSmartHlsLoaderClass` by default (plus native Safari `<video>` error fallback), tracked `segmentDelivery` (`direct` / `proxy-fallback` / `proxy-forced`) outside HLS `useEffect` deps, and updated toolbar button (`[data-hls-delivery]`) to `Trực tiếp (Tiết kiệm)` / `Proxy tự động` / `Ép Proxy`.
+  - `tests/hls-security.test.ts`: Added 3 unit tests covering nested flag propagation, URL classification, client PNG-TS stripping, seamless error/timeout proxy fallback, and abort cancellation safety.
+- **Why / Root Cause**: Proxying every `.ts` video segment through `/api/proxy/segment` consumed ~1.5–4 GB of Vercel bandwidth per 1080p film against the 100 GB Hobby limit, whereas most HLS CDNs (e.g. KKPhim) allow direct browser CORS downloads once `.m3u8` manifests are ad-filtered through `/api/proxy/hls`.
+- **Verification**: `npm test` (`59/59` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000`: KKPhim (`s2.phim1280.tv`) streamed all `.ts` segments directly (`6` & `16` HTTP `200`, `0` `/api/proxy/segment`), Phim4K (`p25.streamvsmov.com`) auto-fell back cleanly to `Proxy tự động` after `1` CORS probe, and toggling `Ép Proxy` (`proxy-forced`) routed all segments through `/api/proxy/segment` with `0` unhandled watch-page errors.
 
 ### 2026-12-16 — v2.7c Uniform Netflix-Style Card Dimensions Across All Rows (Local Test)
 - **Files Touched**:

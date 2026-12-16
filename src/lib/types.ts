@@ -183,6 +183,7 @@ export interface FavoriteEntry {
 export interface PlayerPrefs {
   stripAds: boolean;
   proxyHls: boolean;
+  forceProxySegments?: boolean;
   autoNext: boolean;
   playbackRate: number;
   volume: number;
@@ -232,8 +233,12 @@ export interface AdminUserListItem extends PublicUser {
 
 export type HomeRowSortMode = 'random' | 'imdb' | 'year' | 'name';
 
+export type PlaybackStrategy = 'save-vercel' | 'best-quality';
+
 export interface SiteSettings {
   homeRowSort: HomeRowSortMode;
+  playbackStrategy: PlaybackStrategy;
+  segmentProxyUrl: string;
 }
 
 export interface UserCloudData {

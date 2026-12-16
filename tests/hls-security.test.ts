@@ -1,5 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type {
+  HlsConfig,
+  Loader,
+  LoaderCallbacks,
+  LoaderConfiguration,
+  LoaderContext,
+  LoaderContextType,
+  LoaderStats,
+} from 'hls.js';
+import {
+  buildSegmentProxyUrl,
+  createSmartHlsLoaderClass,
+  isExternalSegmentUrl,
+  normalizeWorkerSegmentBase,
+} from '../src/lib/hlsTransport';
 import {
   parseVariantPlaylist,
   resolveHlsUrl,
@@ -99,4 +114,304 @@ test('parseVariantPlaylist extracts sorted variants and AES-128 key info', () =>
   assert.equal(parsed.segments[0].url, 'https://cdn.example.com/hls/001.ts');
   assert.equal(parsed.segments[0].key?.method, 'AES-128');
   assert.equal(parsed.segments[0].key?.uri, 'https://cdn.example.com/hls/enc.key');
+});
+
+test('rewriteM3u8Manifest propagates stripAds and proxySegments flags to nested playlists', () => {
+  const master = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Default",URI="audio/index.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=3500000,RESOLUTION=1920x1080',
+    '1080p/index.m3u8',
+  ].join('\n');
+
+  const rewrittenDirectSegments = rewriteM3u8Manifest(
+    master,
+    'https://cdn.example.com/movie/index.m3u8',
+    {
+      proxyBase: '/api/proxy/hls',
+      segmentProxyBase: '/api/proxy/segment',
+      proxySegments: false,
+      stripAds: true,
+    }
+  );
+
+  assert.equal(rewrittenDirectSegments.includes('stripAds=1&proxySegments=0'), true);
+  assert.match(rewrittenDirectSegments, /URI="\/api\/proxy\/hls\?url=https%3A%2F%2Fcdn\.example\.com%2Fmovie%2Faudio%2Findex\.m3u8&stripAds=1&proxySegments=0"/);
+});
+
+test('isExternalSegmentUrl and buildSegmentProxyUrl classify local proxy vs external CDN URLs', () => {
+  assert.equal(isExternalSegmentUrl('/api/proxy/hls?url=foo', 'https://app.example.com'), false);
+  assert.equal(isExternalSegmentUrl('https://app.example.com/api/proxy/hls?url=foo', 'https://app.example.com'), false);
+  assert.equal(isExternalSegmentUrl('blob:https://app.example.com/123', 'https://app.example.com'), false);
+  assert.equal(isExternalSegmentUrl('https://cdn.phim.example/seg1.ts', 'https://app.example.com'), true);
+  assert.equal(
+    buildSegmentProxyUrl('https://cdn.phim.example/seg1.ts?a=1'),
+    '/api/proxy/segment?url=https%3A%2F%2Fcdn.phim.example%2Fseg1.ts%3Fa%3D1'
+  );
+});
+
+function createMockStats(): LoaderStats {
+  return {
+    aborted: false,
+    loaded: 0,
+    retry: 0,
+    total: 0,
+    chunkCount: 0,
+    bwEstimate: 0,
+    loading: { start: 0, first: 0, end: 0 },
+    parsing: { start: 0, end: 0 },
+    buffering: { start: 0, first: 0, end: 0 },
+  };
+}
+
+function makeFakePngTsBuffer(): ArrayBuffer {
+  const bytes = new Uint8Array(498 + 188 * 3);
+  bytes[0] = 0x89;
+  bytes[1] = 0x50;
+  bytes[2] = 0x4e;
+  bytes[3] = 0x47;
+  bytes[498] = 0x47;
+  bytes[498 + 188] = 0x47;
+  bytes[498 + 376] = 0x47;
+  return bytes.buffer;
+}
+
+test('SmartHlsLoader loads external segments direct-first, strips PNG headers, and falls back seamlessly', () => {
+  const loadedUrls: string[] = [];
+  const behavior: Record<string, 'success' | 'png-ts' | 'error' | 'timeout'> = {};
+  let pendingCallbacks: LoaderCallbacks<LoaderContext> | null = null;
+  let pendingContext: LoaderContext | null = null;
+
+  class MockBaseLoader implements Loader<LoaderContext> {
+    context: LoaderContext | null = null;
+    stats: LoaderStats = createMockStats();
+    abort(): void {}
+    destroy(): void {}
+    load(
+      context: LoaderContext,
+      _config: LoaderConfiguration,
+      callbacks: LoaderCallbacks<LoaderContext>
+    ): void {
+      this.context = context;
+      loadedUrls.push(context.url);
+      pendingContext = context;
+      pendingCallbacks = callbacks;
+      const mode = behavior[context.url] || 'success';
+      if (mode === 'error') {
+        callbacks.onError({ code: 0, text: 'CORS error' }, context, null, this.stats);
+        return;
+      }
+      if (mode === 'timeout') {
+        callbacks.onTimeout(this.stats, context, null);
+        return;
+      }
+      const data = mode === 'png-ts' ? makeFakePngTsBuffer() : new Uint8Array([0x47, 0x00]).buffer;
+      callbacks.onSuccess({ url: context.url, data }, this.stats, context, null);
+    }
+  }
+
+  const dummyConfig = {} as HlsConfig;
+  const dummyLoaderConfig = {} as LoaderConfiguration;
+  const baseCtx = {
+    url: '',
+    responseType: 'arraybuffer',
+    type: 'media-fragment' as LoaderContextType,
+  };
+
+  // 1) Manifest proxy pass-through + direct external segment + fake PNG stripping
+  const state1 = { useProxyFallback: false };
+  let fallbackCount1 = 0;
+  let strippedObserved = 0;
+  const SmartLoader1 = createSmartHlsLoaderClass(MockBaseLoader, {
+    state: state1,
+    currentOrigin: 'https://coca2k27.vercel.app',
+    onFallbackToProxy: () => {
+      fallbackCount1++;
+    },
+    onDirectSuccess: (stripped) => {
+      strippedObserved = stripped;
+    },
+  });
+
+  const loader1 = new SmartLoader1(dummyConfig);
+  let successBytes: Uint8Array | null = null;
+  loader1.load(
+    { ...baseCtx, url: '/api/proxy/hls?url=abc', responseType: 'text' },
+    dummyLoaderConfig,
+    {
+      onSuccess: () => {},
+      onError: () => assert.fail('Manifest should not error'),
+      onTimeout: () => assert.fail('Manifest should not timeout'),
+    }
+  );
+  assert.equal(loadedUrls[0], '/api/proxy/hls?url=abc');
+
+  behavior['https://cdn.vsmov.com/seg1.ts'] = 'png-ts';
+  loader1.load({ ...baseCtx, url: 'https://cdn.vsmov.com/seg1.ts' }, dummyLoaderConfig, {
+    onSuccess: (resp) => {
+      successBytes = new Uint8Array(resp.data as ArrayBuffer);
+    },
+    onError: () => assert.fail('Direct segment should succeed'),
+    onTimeout: () => assert.fail('Direct segment should not timeout'),
+  });
+  assert.equal(loadedUrls[1], 'https://cdn.vsmov.com/seg1.ts');
+  assert.equal(strippedObserved, 498);
+  assert.equal(successBytes?.[0], 0x47);
+  assert.equal(successBytes?.byteLength, 188 * 3);
+  assert.equal(fallbackCount1, 0);
+
+  // 2) Direct error -> immediate seamless retry via /api/proxy/segment + sticky fallback state
+  loadedUrls.length = 0;
+  const state2 = { useProxyFallback: false };
+  let fallbackCount2 = 0;
+  const SmartLoader2 = createSmartHlsLoaderClass(MockBaseLoader, {
+    state: state2,
+    currentOrigin: 'https://coca2k27.vercel.app',
+    onFallbackToProxy: () => {
+      fallbackCount2++;
+    },
+  });
+  const loader2 = new SmartLoader2(dummyConfig);
+  behavior['https://blocked.cdn/seg1.ts'] = 'error';
+  let retriedUrl = '';
+  loader2.load({ ...baseCtx, url: 'https://blocked.cdn/seg1.ts' }, dummyLoaderConfig, {
+    onSuccess: (resp) => {
+      retriedUrl = resp.url;
+    },
+    onError: () => assert.fail('Fallback should recover'),
+    onTimeout: () => assert.fail('Fallback should not timeout'),
+  });
+  assert.deepEqual(loadedUrls, [
+    'https://blocked.cdn/seg1.ts',
+    '/api/proxy/segment?url=https%3A%2F%2Fblocked.cdn%2Fseg1.ts',
+  ]);
+  assert.equal(retriedUrl, '/api/proxy/segment?url=https%3A%2F%2Fblocked.cdn%2Fseg1.ts');
+  assert.equal(fallbackCount2, 1);
+  assert.equal(state2.useProxyFallback, true);
+
+  // Subsequent segment goes straight to /api/proxy/segment without wasting another direct attempt
+  loadedUrls.length = 0;
+  loader2.load({ ...baseCtx, url: 'https://blocked.cdn/seg2.ts' }, dummyLoaderConfig, {
+    onSuccess: (resp) => {
+      retriedUrl = resp.url;
+    },
+    onError: () => {},
+    onTimeout: () => {},
+  });
+  assert.deepEqual(loadedUrls, ['/api/proxy/segment?url=https%3A%2F%2Fblocked.cdn%2Fseg2.ts']);
+  assert.equal(fallbackCount2, 1);
+
+  // 3) Direct timeout -> proxy retry
+  loadedUrls.length = 0;
+  const SmartLoader3 = createSmartHlsLoaderClass(MockBaseLoader, {
+    state: { useProxyFallback: false },
+    currentOrigin: 'https://coca2k27.vercel.app',
+  });
+  const loader3 = new SmartLoader3(dummyConfig);
+  behavior['https://slow.cdn/seg1.ts'] = 'timeout';
+  let timeoutRecovered = false;
+  loader3.load({ ...baseCtx, url: 'https://slow.cdn/seg1.ts' }, dummyLoaderConfig, {
+    onSuccess: () => {
+      timeoutRecovered = true;
+    },
+    onError: () => assert.fail('Should recover on timeout'),
+    onTimeout: () => assert.fail('Should recover via proxy'),
+  });
+  assert.equal(timeoutRecovered, true);
+  assert.equal(loadedUrls.length, 2);
+
+  // 4) abort() before delayed error prevents ghost proxy fallback
+  loadedUrls.length = 0;
+  let delayedErrorForwarded = false;
+  class DelayedErrorLoader extends MockBaseLoader {
+    override load(
+      context: LoaderContext,
+      _config: LoaderConfiguration,
+      callbacks: LoaderCallbacks<LoaderContext>
+    ): void {
+      this.context = context;
+      loadedUrls.push(context.url);
+      pendingContext = context;
+      pendingCallbacks = callbacks;
+    }
+  }
+  const SmartLoader4 = createSmartHlsLoaderClass(DelayedErrorLoader, {
+    state: { useProxyFallback: false },
+    currentOrigin: 'https://coca2k27.vercel.app',
+  });
+  const loader4 = new SmartLoader4(dummyConfig);
+  loader4.load({ ...baseCtx, url: 'https://aborted.cdn/seg1.ts' }, dummyLoaderConfig, {
+    onSuccess: () => {},
+    onError: () => {
+      delayedErrorForwarded = true;
+    },
+    onTimeout: () => {},
+  });
+  loader4.abort();
+  pendingCallbacks?.onError(
+    { code: 0, text: 'aborted' },
+    pendingContext!,
+    null,
+    createMockStats()
+  );
+  assert.deepEqual(loadedUrls, ['https://aborted.cdn/seg1.ts']);
+  assert.equal(delayedErrorForwarded, true);
+
+  // 5) Worker normalization + allowProxyFallback:false notifies onDirectBlocked without hitting Vercel proxy
+  assert.equal(normalizeWorkerSegmentBase(''), null);
+  assert.equal(normalizeWorkerSegmentBase('ftp://bad.host'), null);
+  assert.equal(
+    normalizeWorkerSegmentBase('https://phimgop-proxy.demo.workers.dev/'),
+    'https://phimgop-proxy.demo.workers.dev/segment'
+  );
+  assert.equal(
+    normalizeWorkerSegmentBase('https://phimgop-proxy.demo.workers.dev/segment/'),
+    'https://phimgop-proxy.demo.workers.dev/segment'
+  );
+
+  loadedUrls.length = 0;
+  let directBlockedCount = 0;
+  let workerErrorForwarded = false;
+  const SmartLoaderZeroVercel = createSmartHlsLoaderClass(MockBaseLoader, {
+    state: { useProxyFallback: false },
+    currentOrigin: 'https://coca2k27.vercel.app',
+    allowProxyFallback: false,
+    onDirectBlocked: () => {
+      directBlockedCount++;
+    },
+  });
+  const loaderZero = new SmartLoaderZeroVercel(dummyConfig);
+  behavior['https://blocked.cdn/no-proxy.ts'] = 'error';
+  loaderZero.load({ ...baseCtx, url: 'https://blocked.cdn/no-proxy.ts' }, dummyLoaderConfig, {
+    onSuccess: () => assert.fail('Should not succeed when direct blocked & proxy disallowed'),
+    onError: () => {
+      workerErrorForwarded = true;
+    },
+    onTimeout: () => {},
+  });
+  assert.deepEqual(loadedUrls, ['https://blocked.cdn/no-proxy.ts']);
+  assert.equal(directBlockedCount, 1);
+  assert.equal(workerErrorForwarded, true);
+
+  // 6) External Cloudflare Worker segmentProxyBase routes fallback segments away from Vercel
+  loadedUrls.length = 0;
+  const SmartLoaderWorker = createSmartHlsLoaderClass(MockBaseLoader, {
+    state: { useProxyFallback: false },
+    currentOrigin: 'https://coca2k27.vercel.app',
+    segmentProxyBase: 'https://phimgop-proxy.demo.workers.dev/segment',
+  });
+  const loaderWorker = new SmartLoaderWorker(dummyConfig);
+  behavior['https://blocked.cdn/worker.ts'] = 'error';
+  let workerResolvedUrl = '';
+  loaderWorker.load({ ...baseCtx, url: 'https://blocked.cdn/worker.ts' }, dummyLoaderConfig, {
+    onSuccess: (resp) => {
+      workerResolvedUrl = resp.url;
+    },
+    onError: () => assert.fail('Worker proxy should recover'),
+    onTimeout: () => {},
+  });
+  assert.equal(
+    workerResolvedUrl,
+    'https://phimgop-proxy.demo.workers.dev/segment?url=https%3A%2F%2Fblocked.cdn%2Fworker.ts'
+  );
 });

@@ -48,6 +48,7 @@ export const DEFAULT_SOURCES: SourceConfig[] = [
 export const DEFAULT_PLAYER_PREFS: PlayerPrefs = {
   stripAds: true,
   proxyHls: true,
+  forceProxySegments: false,
   autoNext: true,
   playbackRate: 1,
   volume: 1,
