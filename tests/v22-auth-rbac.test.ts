@@ -17,6 +17,13 @@ import {
   verifySessionToken,
 } from '../src/lib/server/auth';
 import {
+  clearGlobalConfigCache,
+  getGlobalSources,
+  getSiteSettings,
+  saveGlobalSources,
+  saveSiteSettings,
+} from '../src/lib/server/db';
+import {
   sanitizeDetailForPublic,
   sanitizeMoviesForPublic,
 } from '../src/lib/server/publicSanitize';
@@ -342,4 +349,48 @@ test('loginAudit extracts IP, parses device names, deduplicates and throttles de
 
   await deleteUserLoginHistory(testUid);
   assert.deepEqual(await getUserLoginHistory(testUid), []);
+});
+
+test('global:sources & global:settings RAM cache serves cloned reads, updates on save, and clears cleanly', async () => {
+  clearGlobalConfigCache();
+  const prevSettings = await getSiteSettings();
+  const prevSources = await getGlobalSources();
+
+  try {
+    // Mutating returned object/array must not poison the in-memory cache
+    const firstSettings = await getSiteSettings();
+    firstSettings.segmentProxyUrl = 'https://mutated-only-in-caller.invalid';
+    const secondSettings = await getSiteSettings();
+    assert.notEqual(secondSettings.segmentProxyUrl, 'https://mutated-only-in-caller.invalid');
+
+    const firstSources = await getGlobalSources();
+    const originalName = firstSources[0]?.name;
+    if (firstSources[0]) {
+      firstSources[0].name = 'Mutated Caller Name';
+    }
+    const secondSources = await getGlobalSources();
+    assert.equal(secondSources[0]?.name, originalName);
+
+    // saveSiteSettings immediately updates cached state and preserves untouched fields
+    await saveSiteSettings({
+      segmentProxyUrl: 'https://cache-test.workers.dev',
+      homeRowSort: 'imdb',
+    });
+    const afterPartialSave = await saveSiteSettings({ homeRowSort: 'year' });
+    assert.equal(afterPartialSave.segmentProxyUrl, 'https://cache-test.workers.dev');
+    assert.equal(afterPartialSave.homeRowSort, 'year');
+
+    const cachedRead = await getSiteSettings();
+    assert.equal(cachedRead.segmentProxyUrl, 'https://cache-test.workers.dev');
+    assert.equal(cachedRead.homeRowSort, 'year');
+
+    clearGlobalConfigCache();
+    const freshFromDisk = await getSiteSettings();
+    assert.equal(freshFromDisk.segmentProxyUrl, 'https://cache-test.workers.dev');
+    assert.equal(freshFromDisk.homeRowSort, 'year');
+  } finally {
+    await saveSiteSettings(prevSettings);
+    await saveGlobalSources(prevSources);
+    clearGlobalConfigCache();
+  }
 });

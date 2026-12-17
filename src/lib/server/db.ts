@@ -274,16 +274,35 @@ export async function kvGetHashNumbers(
   }
 }
 
+export const GLOBAL_CONFIG_CACHE_TTL_MS = 60_000;
+
+let globalSourcesCache: { value: SourceConfig[]; expiresAt: number } | null = null;
+let siteSettingsCache: { value: SiteSettings; expiresAt: number } | null = null;
+
+export function clearGlobalConfigCache(): void {
+  globalSourcesCache = null;
+  siteSettingsCache = null;
+}
+
 export async function getGlobalSources(): Promise<SourceConfig[]> {
+  if (globalSourcesCache && Date.now() < globalSourcesCache.expiresAt) {
+    return globalSourcesCache.value.map((s) => ({ ...s }));
+  }
+  let resolved: SourceConfig[] = DEFAULT_SOURCES;
   try {
     const saved = await kvGetJson<SourceConfig[]>(GLOBAL_SOURCES_KEY);
     if (Array.isArray(saved) && saved.length > 0) {
-      return saved;
+      resolved = saved;
     }
   } catch {
     // Fallback cleanly to defaults
   }
-  return DEFAULT_SOURCES;
+  const cloned = resolved.map((s) => ({ ...s }));
+  globalSourcesCache = {
+    value: cloned,
+    expiresAt: Date.now() + GLOBAL_CONFIG_CACHE_TTL_MS,
+  };
+  return cloned.map((s) => ({ ...s }));
 }
 
 export async function saveGlobalSources(sources: SourceConfig[]): Promise<SourceConfig[]> {
@@ -291,27 +310,39 @@ export async function saveGlobalSources(sources: SourceConfig[]): Promise<Source
     .sort((a, b) => a.priority - b.priority)
     .map((s, idx) => ({ ...s, priority: idx + 1 }));
   await kvSetJson(GLOBAL_SOURCES_KEY, normalized);
-  return normalized;
+  globalSourcesCache = {
+    value: normalized.map((s) => ({ ...s })),
+    expiresAt: Date.now() + GLOBAL_CONFIG_CACHE_TTL_MS,
+  };
+  return normalized.map((s) => ({ ...s }));
 }
 
 export async function getSiteSettings(): Promise<SiteSettings> {
+  if (siteSettingsCache && Date.now() < siteSettingsCache.expiresAt) {
+    return { ...siteSettingsCache.value };
+  }
   const envWorker = sanitizeSegmentProxyUrl(process.env.NEXT_PUBLIC_SEGMENT_PROXY_URL);
+  let resolved: SiteSettings = {
+    ...DEFAULT_SITE_SETTINGS,
+    segmentProxyUrl: envWorker || '',
+  };
   try {
     const saved = await kvGetJson<unknown>(GLOBAL_SETTINGS_KEY);
     if (saved) {
       const clean = sanitizeSiteSettings(saved);
-      if (!clean.segmentProxyUrl && envWorker) {
-        return { ...clean, segmentProxyUrl: envWorker };
-      }
-      return clean;
+      resolved =
+        !clean.segmentProxyUrl && envWorker
+          ? { ...clean, segmentProxyUrl: envWorker }
+          : clean;
     }
   } catch {
     // Fallback cleanly to defaults
   }
-  return {
-    ...DEFAULT_SITE_SETTINGS,
-    segmentProxyUrl: envWorker || '',
+  siteSettingsCache = {
+    value: { ...resolved },
+    expiresAt: Date.now() + GLOBAL_CONFIG_CACHE_TTL_MS,
   };
+  return { ...resolved };
 }
 
 export async function saveSiteSettings(input: unknown): Promise<SiteSettings> {
@@ -323,5 +354,9 @@ export async function saveSiteSettings(input: unknown): Promise<SiteSettings> {
     ...patch,
   });
   await kvSetJson(GLOBAL_SETTINGS_KEY, clean);
-  return clean;
+  siteSettingsCache = {
+    value: { ...clean },
+    expiresAt: Date.now() + GLOBAL_CONFIG_CACHE_TTL_MS,
+  };
+  return { ...clean };
 }

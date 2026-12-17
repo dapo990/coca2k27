@@ -1,15 +1,15 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.22 (Cloudflare Worker `/hls` & `/subtitle` Zero-Vercel Offload with Automatic Vercel Fallback) verified & ready for commit/push to `origin/main` (`npm test` 72/72 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified Worker `/subtitle` & `/hls` attempted first and fell back seamlessly to `/api/proxy/subtitle` & `/api/proxy/hls` when local `127.0.0.1:8787` Worker was offline, loading duration `3:00:22`, attaching `<track>`, and rendering `Mạng & Vercel` drawer with `0` console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
+- **Status**: v2.23 (Upstash Redis Optimizations: 60s Server RAM Cache for `global:sources` & `global:settings` + Relaxed Admin Metrics Polling) verified & ready for commit/push to `origin/main` (`npm test` 73/73 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified Admin `Mạng & Vercel` shows `Tự theo dõi: 60s`, toggles cleanly to `Tắt` and back, `Cài đặt` save returned HTTP 200 preserving `segmentProxyUrl`, and 41/41 Home rows / 624 cards rendered with `0` console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
-  - `npm test` -> `72/72` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `73/73` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
+  - `src/lib/server/db.ts`, `src/components/{StoreProvider,AdminUsersDrawer}.tsx` — Added 60s cloned in-memory server cache (`GLOBAL_CONFIG_CACHE_TTL_MS = 60_000`, `clearGlobalConfigCache`) on `getGlobalSources`/`saveGlobalSources` and `getSiteSettings`/`saveSiteSettings`; relaxed Admin background `/api/admin/metrics` polling from `30s` -> `5m` (`300_000`) and open-drawer `Mạng & Vercel` auto-watch polling from `15s` -> `60s` (`60_000`, label `Tự theo dõi: 60s`).
   - `cloudflare-worker/src/index.js`, `src/lib/hlsTransport.ts`, `src/components/VideoPlayer.tsx`, `src/lib/downloader.ts` — Extended Worker with `/hls` (ad-discontinuity stripping + Worker-origin `.m3u8`/`.ts` rewriting), `/subtitle` (upstream fetch + SRT->VTT normalization), and `/health` `routes` manifest; added `normalizeWorkerOriginBase`, `normalizeWorkerHlsBase`, `normalizeWorkerSubtitleBase`, and `SmartDirectHlsLoader` Worker-origin pass-through; routed `VideoPlayer` (Chrome `hls.js` + iOS Safari native + auto `.vtt`) and `downloader.ts` via Worker first with seamless 1-step fallback to Vercel `/api/proxy/hls` and `/api/proxy/subtitle`.
-- **Key Entry Points**:
   - `src/lib/homeDiscovery.ts`, `src/lib/sources/aggregator.ts`, `src/app/api/catalog/route.ts`, `src/app/browse/[category]/page.tsx` — All 10 Home curated sections (`top-imdb`, `oscar-winners`, `festival-awards`, `marvel-studios`, `dc-studios`, `studio-ghibli`, `disney-pixar`, `dreamworks`, `a24-studio`, `tvb-series`) route `Xem thêm` to `/browse/bo-suu-tap%3A<id>`, served by `fetchCuratedCollectionCatalog` (`curateCollectionMovies` + `dedupeMoviesByKey` + IMDb/Year/Name sorting + 24/page pagination + Admin/public RBAC) and rendered with badge, `[data-collection-browse="true"]`, year/sort filters, and `HOME_COLLECTION_SECTIONS` quick-switch chips.
   - `src/components/VideoPlayer.tsx` — `isFullscreen` (`isNativeFullscreen || pseudoFullscreen`) synced via `fullscreenchange`/`webkitfullscreenchange`, non-blocking `handleToggleFullscreen` (races `requestFullscreen()` against 250ms timeout with CSS viewport fullscreen fallback + `Escape` listener + `pseudoFullscreenRef`), clickable `[data-exit-fullscreen-btn="true"]` ("Thu nhỏ") inside `containerRef`, and accurate toolbar `[data-fullscreen-toggle-btn="true"]` icon/label.
   - `src/lib/watchUtils.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — In-player HLS pre-buffer control (`BUFFER_SECONDS_OPTIONS` `[15, 30, 45, 60, 90, 120, 180]`, `normalizeBufferSeconds`, `computeHlsBufferConfig`, persisted in `PlayerPrefs.bufferSeconds` default `45`, synced imperatively onto `hls.config` without reloading HLS).
@@ -57,6 +57,15 @@
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.23 Upstash Redis Command Optimization (60s RAM Cache + Relaxed Admin Polling) (Commit & Push)
+- **Files Touched**:
+  - `src/lib/server/db.ts`: Added 60-second cloned in-memory server cache (`GLOBAL_CONFIG_CACHE_TTL_MS = 60_000`, `clearGlobalConfigCache`) on `getGlobalSources`, `saveGlobalSources`, `getSiteSettings`, and `saveSiteSettings` so repeated requests avoid redundant Redis `GET` calls while writes update cache immediately.
+  - `src/components/StoreProvider.tsx`: Relaxed Admin background `/api/admin/metrics` polling interval from `30_000` (30s) to `300_000` (5 minutes).
+  - `src/components/AdminUsersDrawer.tsx`: Relaxed open `Mạng & Vercel` drawer `autoWatchMetrics` interval from `15_000` (15s) to `60_000` (60s) and updated UI badge text to `Tự theo dõi: 60s`.
+  - `tests/v22-auth-rbac.test.ts`: Added unit test verifying cloned cache isolation, write-through `saveSiteSettings` cache updates, and `clearGlobalConfigCache()` (`73` total tests).
+- **Why / Root Cause**: Reduce Upstash Redis command usage from repeated page/API config lookups (`global:sources`, `global:settings`) and frequent Admin `/api/admin/metrics` polling.
+- **Verification**: `npm test` (`73/73` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000`: verified Admin `Mạng & Vercel` displays `Tự theo dõi: 60s` and toggles cleanly, `Lưu Worker` returned HTTP 200 preserving `segmentProxyUrl`, and all 41/41 Home rows (`624` cards) loaded with `0` console/page errors.
 
 ### 2026-12-17 — v2.22 Offload HLS Manifests (`/hls`) & Subtitles (`/subtitle`) to Cloudflare Worker (Commit & Push)
 - **Files Touched**:

@@ -475,7 +475,7 @@ export function AdminUsersDrawer() {
         return;
       }
       void loadVercelMetrics(true);
-    }, 15_000);
+    }, 60_000);
     return () => clearInterval(timer);
   }, [isUsersDrawerOpen, isAdmin, tab, autoWatchMetrics, loadVercelMetrics]);
 
@@ -1567,7 +1567,7 @@ export function AdminUsersDrawer() {
                           : 'border-cinema-border bg-cinema-surface text-cinema-muted'
                       }`}
                     >
-                      <span>{autoWatchMetrics ? 'Tự theo dõi: 15s' : 'Tự theo dõi: Tắt'}</span>
+                      <span>{autoWatchMetrics ? 'Tự theo dõi: 60s' : 'Tự theo dõi: Tắt'}</span>
                     </button>
                     <button
                       type="button"

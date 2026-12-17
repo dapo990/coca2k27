@@ -357,7 +357,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       void refreshVercelMetricsAlert();
-    }, 30_000);
+    }, 300_000);
     return () => clearInterval(timer);
   }, [isAdmin, refreshPendingUsersCount, refreshVercelMetricsAlert]);
 
