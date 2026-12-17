@@ -1,13 +1,14 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.16b (Resilient 3-Tier Subtitle Translation Fallback & Instant Zero-Network `Song ngữ` Toggle) committed & pushed to `origin/main` (`npm test` 68/68 pass, `npm run build` exit 0; unauthenticated `POST /api/proxy/translate` confirmed HTTP `401`; live E2E on `http://localhost:3000` verified when `translate.googleapis.com` returned `429`/CORS block, client automatically fell back via `/api/proxy/translate` -> `api.mymemory.translated.net` `HTTP 200` translating `280` cues with zero `"Failed to fetch"` crash, and toggling `Song ngữ` ON/OFF/ON updated status & `<track>` `blob:` URL instantaneously with `0` new translation requests; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
+- **Status**: v2.17 (Subtitle-Synchronized Live Dubbing / `Thuyết minh` via Dual-Engine Web Speech + `/api/proxy/tts`) committed & pushed to `origin/main` (`npm test` 69/69 pass, `npm run build` exit 0; unauthenticated `GET /api/proxy/tts` confirmed HTTP `401`; live E2E on `http://localhost:3000` with local Worker `8787` verified `Nghe thử` & advancing Phim4K playback `4:21 -> 4:54` firing HTTP `200` `audio/mpeg` cues with live `[data-dubbing-status]` updates, zero HLS reload, and clean OFF persistence; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
-  - `npm test` -> `68/68` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `69/69` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
+  - `src/lib/subtitleSpeech.ts`, `src/app/api/proxy/tts/route.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Dual-engine subtitle dubbing (`Thuyết minh` toggle + panel, auto-synced via `<video>` `timeupdate`, Web Speech API `speechSynthesis` for native voices with automatic fallback to `canUserAccessPlayback`-gated `GET /api/proxy/tts` serving Google TTS `audio/mpeg` without `Referer`, adaptive rate `computeAdaptiveSpeechRate`, bilingual first-line extraction, and automatic movie audio ducking).
   - `src/lib/subtitleStyle.ts`, `src/app/globals.css`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Persisted `PlayerPrefs.subtitleStyle` (`12–44px` size, 6 fonts, text color + swatches, background color + `0–100%` opacity, `none`/`shadow`/`thin`/`thick` border + edge color, `B`/`I`/`U`), live preview + reset panel (`Kiểu chữ`), and 8 CSS custom properties bound to `video::cue`.
   - `src/lib/subtitleTranslate.ts`, `src/app/api/proxy/translate/route.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — 3-tier resilient subtitle translator (`google-direct` -> `POST /api/proxy/translate` -> browser-direct `api.mymemory.translated.net` `<= 400`-char chunks, `0 B` Vercel for direct & MyMemory), `translatedLinesCacheRef` caching, and `useMemo`-driven zero-network `Song ngữ` toggling (`buildVttFromTranslatedLines`), enabled by default (`autoTranslateSub: true`, `translateSubTarget: 'vi'`).
   - `src/app/api/proxy/hls/route.ts`, `src/lib/downloader.ts`, `src/components/{VideoPlayer,DownloadButton,BatchDownloadPanel}.tsx` — Zero-Vercel iOS Safari & Downloader Worker routing (`/api/proxy/hls` rewrites `proxySegments=1` segments to `SiteSettings.segmentProxyUrl` Worker; Safari native HLS routes directly via Worker or clean Embed; `downloadHlsEpisode` strips disguised PNG TS headers client-side and falls back to Worker).
@@ -46,11 +47,21 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Toggling `Song ngữ` formats cached translations instantaneously with zero API calls, and subtitle translation falls back automatically if Google rate-limits an IP.
+  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Users can enable **`Thuyết minh`** in the HLS player toolbar to have existing or Google-translated subtitles spoken aloud in sync with movie playback and automatic original-audio ducking.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.17 Live Subtitle Dubbing (`Thuyết minh` via Dual-Engine Web Speech + `/api/proxy/tts`) (Commit & Push)
+- **Files Touched**:
+  - `src/lib/types.ts`, `src/lib/sources/defaults.ts`: Added `dubbingEnabled`, `dubbingVoiceUri`, `dubbingRate` (`1.15`), `dubbingVolume` (`1`), and `dubbingDuckVolume` (`0.3`) to `PlayerPrefs`.
+  - `src/lib/subtitleSpeech.ts`: Created `parseVttTimestampToSeconds`, `parseTimedVttCues`, `findActiveCueAtTime`, `cleanCueTextForSpeech`, `computeAdaptiveSpeechRate`, `pickBestSpeechVoice`, `hasMatchingLangVoice`, `splitTextForTtsAudio`, and `buildGoogleTtsAudioUrl`.
+  - `src/app/api/proxy/tts/route.ts`: Created `canUserAccessPlayback`-gated `GET` route (`401` for guests) proxying `translate.googleapis.com/translate_tts` `audio/mpeg` without sending a browser `Referer` header (preventing Google `404` / Chromium `ERR_BLOCKED_BY_ORB`).
+  - `src/components/VideoPlayer.tsx`: Added `[data-dubbing-btn="true"]` (`Thuyết minh`), `[data-dubbing-panel="true"]` (voice selector, speed `0.8x–2.0x`, reading volume, original-audio ducking slider, `Nghe thử`), `<audio ref={dubAudioRef}>` + Web Speech synthesis dual engine synchronized with `<video>` `timeupdate`/`pause`/`seeked`/`ended`.
+  - `tests/v13-features.test.ts`: Added unit tests covering VTT timestamp/cue lookup, bilingual cleaning, adaptive rate, voice matching, and TTS chunk splitting (`69` total tests).
+- **Why / Root Cause**: User requested subtitle-driven voiceover (`thuyết minh với phụ đề có sẵn`); Windows Chrome lacks built-in `vi-VN` SAPI voices and Google rejects direct browser `<audio>` requests carrying `Referer` (`404` / ORB), so a dual-engine setup using Web Speech API (when matching native voice exists) + auth-gated `/api/proxy/tts` delivers clear Vietnamese/English narration on all browsers.
+- **Verification**: `npm test` (`69/69` pass), `npm run build` (exit 0), unauthenticated `GET /api/proxy/tts` returned HTTP `401`, and live E2E on `http://localhost:3000` (with Worker `8787`): verified `Nghe thử` & live advancing Phim4K playback (`4:21 -> 4:54`) triggered HTTP `200` `audio/mpeg` cues with live status updates, zero HLS reload, and clean OFF persistence.
 
 ### 2026-12-17 — v2.16b Resilient Translation Fallback & Instant Zero-Network `Song ngữ` Toggle (Commit & Push)
 - **Files Touched**:

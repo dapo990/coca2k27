@@ -10,6 +10,7 @@ import {
   Layers,
   Loader2,
   Maximize,
+  Mic,
   Minimize,
   PictureInPicture2,
   RefreshCw,
@@ -43,6 +44,18 @@ import {
   parseVttCues,
   translateVttWithGoogle,
 } from '@/lib/subtitleTranslate';
+import {
+  GOOGLE_TTS_VOICE_URI,
+  type TimedSubtitleCue,
+  buildGoogleTtsAudioUrl,
+  cleanCueTextForSpeech,
+  computeAdaptiveSpeechRate,
+  findActiveCueAtTime,
+  hasMatchingLangVoice,
+  parseTimedVttCues,
+  pickBestSpeechVoice,
+  splitTextForTtsAudio,
+} from '@/lib/subtitleSpeech';
 import {
   parseClockToSeconds,
   resolveResumeSeconds,
@@ -212,6 +225,19 @@ export function VideoPlayer({
   const [subEnabled, setSubEnabled] = useState<boolean>(true);
   const [showSubStylePanel, setShowSubStylePanel] = useState<boolean>(false);
   const [vttBlobUrl, setVttBlobUrl] = useState<string | null>(null);
+
+  const dubAudioRef = useRef<HTMLAudioElement>(null);
+  const isDubbingSpeakingRef = useRef<boolean>(false);
+  const lastSpokenCueKeyRef = useRef<string | null>(null);
+  const activeUtteranceIdRef = useRef<number>(0);
+  const dubbingSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [speechSupported, setSpeechSupported] = useState<boolean>(false);
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [activeDubbingLine, setActiveDubbingLine] = useState<string>('');
+  const [dubbingNotice, setDubbingNotice] = useState<string | null>(null);
+  const [showDubbingPanel, setShowDubbingPanel] = useState<boolean>(false);
+  const availableVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  availableVoicesRef.current = availableVoices;
   const subtitleStyle = normalizeSubtitleStyle(prefs.subtitleStyle);
   const updateSubtitleStyle = (patch: Partial<SubtitleStylePrefs>) => {
     updatePrefs({
@@ -389,7 +415,10 @@ export function VideoPlayer({
     if (video.playbackRate !== (prefs.playbackRate || 1)) {
       video.playbackRate = prefs.playbackRate || 1;
     }
-    if (Math.abs(video.volume - (prefs.volume ?? 1)) > 0.01) {
+    if (
+      !isDubbingSpeakingRef.current &&
+      Math.abs(video.volume - (prefs.volume ?? 1)) > 0.01
+    ) {
       video.volume = prefs.volume ?? 1;
     }
     if (video.muted !== Boolean(prefs.muted)) {
@@ -756,22 +785,335 @@ export function VideoPlayer({
     };
   }, [baseVtt, prefs.autoTranslateSub, prefs.translateSubTarget]);
 
-  // Rebuild shifted VTT blob URL whenever baseVtt / translatedVtt / offset changes
+  // Load Web Speech synthesis voices cleanly on client
   useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setSpeechSupported(false);
+      return;
+    }
+    setSpeechSupported(true);
+    const synth = window.speechSynthesis;
+    const loadVoices = () => {
+      const list = synth.getVoices();
+      if (!list || list.length === 0) return;
+      const sorted = [...list].sort((a, b) => {
+        const aVi = a.lang.toLowerCase().startsWith('vi') ? 0 : 1;
+        const bVi = b.lang.toLowerCase().startsWith('vi') ? 0 : 1;
+        if (aVi !== bVi) return aVi - bVi;
+        return a.name.localeCompare(b.name);
+      });
+      setAvailableVoices(sorted);
+    };
+    loadVoices();
+    synth.addEventListener?.('voiceschanged', loadVoices);
+    return () => {
+      synth.removeEventListener?.('voiceschanged', loadVoices);
+    };
+  }, []);
+
+  const shiftedEffectiveVtt = useMemo(() => {
     const effectiveVtt =
       prefs.autoTranslateSub !== false && translatedVtt ? translatedVtt : baseVtt;
-    if (!effectiveVtt) {
+    if (!effectiveVtt) return '';
+    return shiftVttTimestamps(effectiveVtt, subOffsetSec);
+  }, [baseVtt, translatedVtt, prefs.autoTranslateSub, subOffsetSec]);
+
+  const timedSubCues = useMemo(
+    () => (shiftedEffectiveVtt ? parseTimedVttCues(shiftedEffectiveVtt) : []),
+    [shiftedEffectiveVtt]
+  );
+  const timedSubCuesRef = useRef<TimedSubtitleCue[]>([]);
+  timedSubCuesRef.current = timedSubCues;
+
+  const hasTranslatedLinesRef = useRef<boolean>(false);
+  hasTranslatedLinesRef.current = Boolean(
+    prefs.autoTranslateSub !== false &&
+      translatedLines &&
+      translatedLines.length > 0 &&
+      !translateMeta?.skipped
+  );
+
+  // Rebuild shifted VTT blob URL whenever shiftedEffectiveVtt changes
+  useEffect(() => {
+    if (!shiftedEffectiveVtt) {
       setVttBlobUrl(null);
       return;
     }
-    const shifted = shiftVttTimestamps(effectiveVtt, subOffsetSec);
-    const blob = new Blob([shifted], { type: 'text/vtt;charset=utf-8' });
+    const blob = new Blob([shiftedEffectiveVtt], { type: 'text/vtt;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     setVttBlobUrl(url);
     return () => {
       URL.revokeObjectURL(url);
     };
-  }, [baseVtt, translatedVtt, prefs.autoTranslateSub, subOffsetSec]);
+  }, [shiftedEffectiveVtt]);
+
+  const stopDubbingSpeech = (resetCueKey = false) => {
+    activeUtteranceIdRef.current += 1;
+    if (dubbingSafetyTimerRef.current) {
+      clearTimeout(dubbingSafetyTimerRef.current);
+      dubbingSafetyTimerRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore speech cancel failures
+      }
+    }
+    const dubAudio = dubAudioRef.current;
+    if (dubAudio) {
+      try {
+        dubAudio.onplay = null;
+        dubAudio.onended = null;
+        dubAudio.onerror = null;
+        dubAudio.pause();
+        dubAudio.removeAttribute('src');
+        dubAudio.load();
+      } catch {
+        // Ignore audio reset failures
+      }
+    }
+    isDubbingSpeakingRef.current = false;
+    setActiveDubbingLine('');
+    setDubbingNotice(null);
+    const video = videoRef.current;
+    if (video && !video.muted) {
+      video.volume = prefsRef.current.volume ?? 1;
+    }
+    if (resetCueKey) {
+      lastSpokenCueKeyRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!prefs.dubbingEnabled || mode !== 'hls') {
+      stopDubbingSpeech(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.dubbingEnabled, mode, episode?.slug]);
+
+  useEffect(() => {
+    return () => {
+      stopDubbingSpeech(true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const duckMovieAudio = () => {
+    const v = videoRef.current;
+    if (!v || v.muted) return;
+    const baseVol = Math.min(1, Math.max(0, prefsRef.current.volume ?? 1));
+    const duckRatio = Math.min(
+      1,
+      Math.max(0, prefsRef.current.dubbingDuckVolume ?? 0.3)
+    );
+    v.volume = Number((baseVol * duckRatio).toFixed(2));
+  };
+
+  const restoreMovieAudio = () => {
+    const v = videoRef.current;
+    if (v && !v.muted) {
+      v.volume = prefsRef.current.volume ?? 1;
+    }
+  };
+
+  const speakViaGoogleTtsAudio = (
+    cleanText: string,
+    targetLang: 'vi' | 'en',
+    rate: number,
+    volume: number,
+    utteranceId: number
+  ) => {
+    const audio = dubAudioRef.current;
+    const chunks = splitTextForTtsAudio(cleanText, 180);
+    if (!audio || chunks.length === 0) return;
+
+    const finishAudio = (noticeMsg?: string) => {
+      if (activeUtteranceIdRef.current !== utteranceId) return;
+      if (dubbingSafetyTimerRef.current) {
+        clearTimeout(dubbingSafetyTimerRef.current);
+        dubbingSafetyTimerRef.current = null;
+      }
+      isDubbingSpeakingRef.current = false;
+      setActiveDubbingLine('');
+      if (noticeMsg) {
+        setDubbingNotice(noticeMsg);
+      }
+      restoreMovieAudio();
+    };
+
+    const playChunk = (idx: number) => {
+      if (activeUtteranceIdRef.current !== utteranceId) return;
+      if (idx >= chunks.length) {
+        finishAudio();
+        return;
+      }
+      audio.onplay = () => {
+        if (activeUtteranceIdRef.current !== utteranceId) return;
+        isDubbingSpeakingRef.current = true;
+        setDubbingNotice(null);
+        setActiveDubbingLine(cleanText);
+        duckMovieAudio();
+      };
+      audio.onended = () => {
+        if (activeUtteranceIdRef.current !== utteranceId) return;
+        playChunk(idx + 1);
+      };
+      audio.onerror = () => {
+        if (activeUtteranceIdRef.current !== utteranceId) return;
+        finishAudio('Không tải được giọng đọc Google TTS — hãy thử chọn giọng khác.');
+      };
+      audio.src = buildGoogleTtsAudioUrl(chunks[idx], targetLang);
+      audio.playbackRate = Math.min(2.0, Math.max(0.6, rate));
+      audio.volume = volume;
+      void audio.play().catch((err) => {
+        if (activeUtteranceIdRef.current !== utteranceId) return;
+        const msg =
+          (err as Error)?.name === 'NotAllowedError'
+            ? 'Trình duyệt chặn tự phát âm thanh — hãy bấm Nghe thử hoặc chạm vào video.'
+            : 'Không thể phát âm thanh thuyết minh.';
+        finishAudio(msg);
+      });
+    };
+
+    setDubbingNotice(null);
+    setActiveDubbingLine(cleanText);
+    dubbingSafetyTimerRef.current = setTimeout(() => finishAudio(), 12000);
+    playChunk(0);
+  };
+
+  const speakDubbingUtterance = (
+    cleanText: string,
+    cueDurationSec: number,
+    isSample = false
+  ) => {
+    if (!cleanText || typeof window === 'undefined') {
+      return;
+    }
+    const utteranceId = ++activeUtteranceIdRef.current;
+    if (dubbingSafetyTimerRef.current) {
+      clearTimeout(dubbingSafetyTimerRef.current);
+      dubbingSafetyTimerRef.current = null;
+    }
+
+    const dubAudio = dubAudioRef.current;
+    if (dubAudio) {
+      try {
+        dubAudio.onplay = null;
+        dubAudio.onended = null;
+        dubAudio.onerror = null;
+        dubAudio.pause();
+      } catch {
+        // Ignore audio pause errors
+      }
+    }
+
+    if ('speechSynthesis' in window) {
+      try {
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
+      } catch {
+        // Ignore cancel errors
+      }
+    }
+
+    const currentPrefs = prefsRef.current;
+    const targetLang: 'vi' | 'en' =
+      currentPrefs.translateSubTarget === 'en' && hasTranslatedLinesRef.current
+        ? 'en'
+        : 'vi';
+    const video = videoRef.current;
+    const computedRate = isSample
+      ? Math.min(2.0, Math.max(0.8, currentPrefs.dubbingRate ?? 1.15))
+      : computeAdaptiveSpeechRate(
+          currentPrefs.dubbingRate ?? 1.15,
+          cleanText,
+          cueDurationSec,
+          video?.playbackRate || 1
+        );
+    const computedVol = Math.min(1, Math.max(0, currentPrefs.dubbingVolume ?? 1));
+    const preferredUri = currentPrefs.dubbingVoiceUri || '';
+    const hasNativeSpeech = 'speechSynthesis' in window;
+    const useGoogleTts =
+      preferredUri === GOOGLE_TTS_VOICE_URI ||
+      !hasNativeSpeech ||
+      (!preferredUri &&
+        !hasMatchingLangVoice(availableVoicesRef.current, targetLang));
+
+    if (useGoogleTts) {
+      speakViaGoogleTtsAudio(
+        cleanText,
+        targetLang,
+        computedRate,
+        computedVol,
+        utteranceId
+      );
+      return;
+    }
+
+    const synth = window.speechSynthesis;
+    const selectedVoice = pickBestSpeechVoice(
+      availableVoicesRef.current,
+      preferredUri,
+      targetLang
+    );
+
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    if (selectedVoice) {
+      utterance.voice = selectedVoice;
+      utterance.lang = selectedVoice.lang;
+    } else {
+      utterance.lang = targetLang === 'en' ? 'en-US' : 'vi-VN';
+    }
+    utterance.rate = computedRate;
+    utterance.volume = computedVol;
+
+    const finishUtterance = () => {
+      if (activeUtteranceIdRef.current !== utteranceId) return;
+      if (dubbingSafetyTimerRef.current) {
+        clearTimeout(dubbingSafetyTimerRef.current);
+        dubbingSafetyTimerRef.current = null;
+      }
+      isDubbingSpeakingRef.current = false;
+      setActiveDubbingLine('');
+      restoreMovieAudio();
+    };
+
+    utterance.onstart = () => {
+      if (activeUtteranceIdRef.current !== utteranceId) return;
+      isDubbingSpeakingRef.current = true;
+      setDubbingNotice(null);
+      setActiveDubbingLine(cleanText);
+      duckMovieAudio();
+    };
+    utterance.onend = finishUtterance;
+    utterance.onerror = (ev) => {
+      if (activeUtteranceIdRef.current !== utteranceId) return;
+      if (dubbingSafetyTimerRef.current) {
+        clearTimeout(dubbingSafetyTimerRef.current);
+        dubbingSafetyTimerRef.current = null;
+      }
+      if (ev?.error && ev.error !== 'canceled' && ev.error !== 'interrupted') {
+        const fallbackId = ++activeUtteranceIdRef.current;
+        speakViaGoogleTtsAudio(
+          cleanText,
+          targetLang,
+          computedRate,
+          computedVol,
+          fallbackId
+        );
+        return;
+      }
+      finishUtterance();
+    };
+
+    // Fallback safety timer in case a headless browser does not fire onend
+    dubbingSafetyTimerRef.current = setTimeout(finishUtterance, 8000);
+    setDubbingNotice(null);
+    setActiveDubbingLine(cleanText);
+    synth.speak(utterance);
+  };
 
   // Sync HTML5 video textTracks mode with subEnabled toggle
   useEffect(() => {
@@ -943,6 +1285,34 @@ export function VideoPlayer({
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
+
+    if (
+      prefsRef.current.dubbingEnabled &&
+      !video.paused &&
+      !video.ended &&
+      timedSubCuesRef.current.length > 0 &&
+      Number.isFinite(video.currentTime)
+    ) {
+      const cue = findActiveCueAtTime(timedSubCuesRef.current, video.currentTime);
+      if (cue) {
+        const cueKey = `${cue.index}:${cue.startSec.toFixed(2)}`;
+        if (lastSpokenCueKeyRef.current !== cueKey) {
+          lastSpokenCueKeyRef.current = cueKey;
+          const cleanText = cleanCueTextForSpeech(
+            cue.text,
+            Boolean(prefsRef.current.bilingualSub && hasTranslatedLinesRef.current)
+          );
+          if (cleanText) {
+            speakDubbingUtterance(
+              cleanText,
+              Math.max(0.5, cue.endSec - cue.startSec),
+              false
+            );
+          }
+        }
+      }
+    }
+
     // Do not overwrite saved watch position with early 00:0x ticks while user hasn't chosen Continue / Restart
     if (resumePromptRef.current !== null) {
       return;
@@ -979,9 +1349,14 @@ export function VideoPlayer({
     }
   };
 
-  const handlePauseOrSeek = () => {
+  const handlePauseOrSeek = (e: React.SyntheticEvent<HTMLVideoElement>) => {
     const video = videoRef.current;
     if (!video) return;
+    if (e.type === 'seeked') {
+      stopDubbingSpeech(true);
+    } else if (e.type === 'pause') {
+      stopDubbingSpeech(false);
+    }
     if (resumePromptRef.current !== null) {
       // If user explicitly scrubs to a meaningful spot (>10s), treat that as answering the prompt
       if (Number.isFinite(video.currentTime) && video.currentTime > 10) {
@@ -1004,6 +1379,7 @@ export function VideoPlayer({
   };
 
   const handleEnded = () => {
+    stopDubbingSpeech(true);
     const video = videoRef.current;
     if (video && video.duration) {
       if (!watchedMarkedRef.current) {
@@ -1380,6 +1756,29 @@ export function VideoPlayer({
                       )}%`
                     : 'Google Dịch'}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                data-dubbing-btn="true"
+                aria-pressed={Boolean(prefs.dubbingEnabled)}
+                onClick={() => {
+                  const next = !prefs.dubbingEnabled;
+                  updatePrefs({ dubbingEnabled: next });
+                  setShowDubbingPanel(next);
+                  if (!next) {
+                    stopDubbingSpeech(true);
+                  }
+                }}
+                title="Thuyết minh trực tiếp bằng giọng đọc AI của trình duyệt từ phụ đề có sẵn (0 B qua Vercel)."
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium transition-colors ${
+                  prefs.dubbingEnabled
+                    ? 'border-sky-400/50 bg-sky-500/15 text-sky-300'
+                    : 'border-cinema-border text-cinema-muted hover:text-cinema-text'
+                }`}
+              >
+                <Mic className="h-3.5 w-3.5" />
+                <span>{prefs.dubbingEnabled ? 'Thuyết minh: Bật' : 'Thuyết minh'}</span>
               </button>
 
               {introSec > 0 && (
@@ -2127,6 +2526,175 @@ export function VideoPlayer({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Same-origin Google TTS Audio Engine */}
+      {mode === 'hls' && (
+        <audio
+          ref={dubAudioRef}
+          preload="none"
+          className="hidden"
+        />
+      )}
+
+      {/* Live Subtitle Dubbing Bar (Web Speech API + Google TTS Audio) */}
+      {mode === 'hls' && (showDubbingPanel || Boolean(prefs.dubbingEnabled)) && (
+        <div
+          data-dubbing-panel="true"
+          className="space-y-2.5 rounded-xl border border-sky-500/35 bg-cinema-surface px-3.5 py-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-sky-300">
+                <Mic className="h-3.5 w-3.5" />
+                <span>Thuyết minh từ phụ đề</span>
+              </span>
+              <span
+                data-dubbing-status="true"
+                className={`max-w-md truncate text-[11px] ${
+                  dubbingNotice ? 'text-amber-400' : 'text-cinema-muted'
+                }`}
+              >
+                {dubbingNotice
+                  ? dubbingNotice
+                  : !baseVtt
+                    ? 'Chưa có phụ đề — nạp .srt / .vtt để thuyết minh'
+                    : activeDubbingLine
+                      ? `Đang đọc: "${activeDubbingLine}"`
+                      : `Sẵn sàng thuyết minh (${timedSubCues.length} câu)`}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!baseVtt && (
+                <button
+                  type="button"
+                  onClick={() => subInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-cinema-gold px-2.5 py-1 font-bold text-cinema-bg hover:bg-cinema-goldHover"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Nạp .srt / .vtt</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-dubbing-test-btn="true"
+                onClick={() => {
+                  const isEn =
+                    prefs.translateSubTarget === 'en' && hasTranslatedLinesRef.current;
+                  speakDubbingUtterance(
+                    isEn
+                      ? 'Hello, live subtitle dubbing is ready and clear.'
+                      : 'Xin chào, tính năng thuyết minh từ phụ đề đang hoạt động rõ ràng.',
+                    3,
+                    true
+                  );
+                }}
+                className="rounded-lg border border-sky-400/40 bg-sky-500/10 px-2.5 py-1 font-medium text-sky-300 hover:bg-sky-500/20"
+              >
+                Nghe thử
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  updatePrefs({ dubbingEnabled: false });
+                  setShowDubbingPanel(false);
+                  stopDubbingSpeech(true);
+                }}
+                aria-label="Tắt thuyết minh"
+                className="rounded-lg border border-cinema-border px-2 py-1 text-cinema-muted hover:text-cinema-text"
+              >
+                Tắt
+              </button>
+            </div>
+          </div>
+
+          <div className="grid gap-2.5 border-t border-cinema-border/70 pt-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-cinema-border/70 bg-cinema-bg/60 px-2.5 py-1.5">
+              <span className="shrink-0 text-cinema-muted">Giọng đọc</span>
+              <select
+                value={prefs.dubbingVoiceUri || ''}
+                onChange={(e) => updatePrefs({ dubbingVoiceUri: e.target.value })}
+                aria-label="Giọng đọc thuyết minh"
+                className="min-w-0 flex-1 rounded border border-cinema-border bg-cinema-surface px-2 py-1 text-xs text-cinema-text focus:outline-none"
+              >
+                <option value="">Tự động (Ưu tiên giọng Việt tự nhiên)</option>
+                <option value={GOOGLE_TTS_VOICE_URI}>
+                  Google TTS (Tiếng Việt / English tự nhiên)
+                </option>
+                {speechSupported &&
+                  availableVoices.map((voice) => (
+                    <option key={voice.voiceURI} value={voice.voiceURI}>
+                      {voice.name} ({voice.lang})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+              <div className="space-y-1 rounded-lg border border-cinema-border/70 bg-cinema-bg/60 px-2.5 py-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-cinema-muted">Tốc độ đọc</span>
+                  <span className="font-mono font-semibold text-sky-300">
+                    {(prefs.dubbingRate ?? 1.15).toFixed(2)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.8}
+                  max={2.0}
+                  step={0.05}
+                  value={prefs.dubbingRate ?? 1.15}
+                  onChange={(e) => updatePrefs({ dubbingRate: Number(e.target.value) })}
+                  aria-label="Tốc độ thuyết minh"
+                  className="w-full accent-sky-400"
+                />
+              </div>
+
+              <div className="space-y-1 rounded-lg border border-cinema-border/70 bg-cinema-bg/60 px-2.5 py-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-cinema-muted">Âm lượng đọc</span>
+                  <span className="font-mono font-semibold text-sky-300">
+                    {Math.round((prefs.dubbingVolume ?? 1) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round((prefs.dubbingVolume ?? 1) * 100)}
+                  onChange={(e) =>
+                    updatePrefs({ dubbingVolume: Number(e.target.value) / 100 })
+                  }
+                  aria-label="Âm lượng thuyết minh"
+                  className="w-full accent-sky-400"
+                />
+              </div>
+
+              <div className="space-y-1 rounded-lg border border-cinema-border/70 bg-cinema-bg/60 px-2.5 py-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-cinema-muted">Âm gốc khi đọc</span>
+                  <span className="font-mono font-semibold text-cinema-gold">
+                    {Math.round((prefs.dubbingDuckVolume ?? 0.3) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round((prefs.dubbingDuckVolume ?? 0.3) * 100)}
+                  onChange={(e) =>
+                    updatePrefs({ dubbingDuckVolume: Number(e.target.value) / 100 })
+                  }
+                  aria-label="Âm gốc khi thuyết minh"
+                  className="w-full accent-cinema-gold"
+                />
+              </div>
+            </div>
         </div>
       )}
 

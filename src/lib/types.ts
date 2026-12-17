@@ -204,6 +204,11 @@ export interface PlayerPrefs {
   autoTranslateSub?: boolean;
   translateSubTarget?: 'vi' | 'en';
   bilingualSub?: boolean;
+  dubbingEnabled?: boolean;
+  dubbingVoiceUri?: string;
+  dubbingRate?: number;
+  dubbingVolume?: number;
+  dubbingDuckVolume?: number;
   subtitleStyle?: SubtitleStylePrefs;
   autoNext: boolean;
   playbackRate: number;
