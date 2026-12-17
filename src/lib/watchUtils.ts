@@ -11,8 +11,15 @@ function normalizeTitleForHistory(raw?: string): string {
     .trim();
 }
 
-export function normalizeEpisodeWatchKey(ep: { slug?: string; name?: string }): string {
-  const raw = String(ep.slug || ep.name || 'full').toLowerCase().trim();
+export function normalizeEpisodeWatchKey(
+  ep: { slug?: string; name?: string },
+  isSingleEpisode = false
+): string {
+  if (isSingleEpisode) return 'full';
+  const raw = String(ep.slug || ep.name || 'full')
+    .toLowerCase()
+    .trim()
+    .replace(/\b(?:2160p|1440p|1080p|720p|480p|360p|4k|2k)\b/gi, ' ');
   const numMatch = /(\d+)/.exec(raw);
   if (numMatch) {
     return `num:${Number(numMatch[1])}`;

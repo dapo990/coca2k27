@@ -1,7 +1,7 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.10 + v2.10b (Cross-Source/Cross-Stream Resume Sync + Full iOS Safari & Downloader Worker Proxy) committed & pushed to `origin/main` (`npm test` 61/61 pass, `npm run build` exit 0; live E2E verified resume sync across Phim4K/KKPhim/Lọc QC HLS/NguonC Embed/cross-URL reloads + `/api/proxy/hls?...&proxySegments=1` rewriting all `1804` Phim4K segments to Worker URL with `0` `/api/proxy/segment`; `.env.local` and `.data/` gitignored).
+- **Status**: v2.10c (Bidirectional Cross-Source/Cross-Stream Resume Fix) committed & pushed to `origin/main` (`npm test` 61/61 pass, `npm run build` exit 0; live E2E verified forward & backward seeks (`36:46` -> `-120s` -> `35:11` -> toggle `Lọc QC HLS` `35:11`/`35:34` -> `Phim4K` `35:50` -> rapid switch `KKPhim`/`NguonC Embed`/`Phim4K` `36:08`), and `"Xem từ đầu"` -> `00:50` -> `KKPhim` `00:52`, `0` page errors; `.env.local` and `.data/` gitignored).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
   - `npm test` -> `61/61` passing (`tsx --test tests/*.test.ts`)
@@ -36,7 +36,7 @@
   - `AuthModal.tsx` MUST keep `<form onSubmit={(e) => e.preventDefault()} noValidate>` + `<button type="button">` and defer `.focus()` with `requestAnimationFrame` on `Enter` so trailing `keypress` / implicit form submission never skips `displayName` or triggers premature validation when advancing fields.
   - `StoreProvider.tsx` MUST flush pending user cloud data before calling `POST /api/auth/logout`, wipe personal `localStorage` keys (`history`, `favorites`, `watchedMap`, `playlists`, `skipConfig`, `sources`) on logout, and call `reloadToHome()` (full page load to `/`) after `login`, `register`, and `logout`.
   - `saveSiteSettings` in `src/lib/server/db.ts` MUST merge incoming partial patches with `await getSiteSettings()` before `sanitizeSiteSettings(...)` so editing `homeRowSort` never clears `playbackStrategy` or `segmentProxyUrl`.
-  - `VideoPlayer.tsx` HLS setup `useEffect` MUST depend ONLY on `[resolvingStream, mode, activeM3u8, prefs.proxyHls, prefs.forceProxySegments, prefs.stripAds, externalWorkerSegmentBase, saveVercelNoProxy, allowVercelProxyForEp, hasEmbed]` (NEVER `segmentDelivery` or `initialTime`) so auto-fallback/pausing/seeking/progress updates never reload `hls.js`, and MUST reset `liveTimeRef` only when `episodeSyncKey` changes. Also slice `ArrayBuffer` after `stripDisguisedTsHeader` (`cleanBytes.buffer.slice(cleanBytes.byteOffset, ...)`).
+  - `VideoPlayer.tsx` HLS setup `useEffect` MUST depend ONLY on `[resolvingStream, mode, activeM3u8, prefs.proxyHls, prefs.forceProxySegments, prefs.stripAds, externalWorkerSegmentBase, saveVercelNoProxy, allowVercelProxyForEp, hasEmbed]` (NEVER `segmentDelivery` or `initialTime`), use `liveTimeRef` directly (NEVER `Math.max` which broke backward seeks), and guard `handleTimeUpdate`/cleanup with `pendingInitialSeekRef`. Also slice `ArrayBuffer` after `stripDisguisedTsHeader` (`cleanBytes.buffer.slice(cleanBytes.byteOffset, ...)`).
   - `/api/proxy/segment` MUST run `stripDisguisedTsHeader` so VSMov's 498-byte fake PNG headers are stripped to valid `video/mp2t` (`0x47`).
   - `HeroBanner.tsx` idle background trailer MUST start muted (`mute=1`, `enablejsapi=1`) so browser autoplay policies never block it, and toggle mute via YouTube `postMessage` without reloading the iframe.
   - `src/app/page.tsx` hover leave MUST only clear countdown timers/`hoverTarget` and NEVER close `spotlightMovie` (since hiding the catalog triggers `mouseleave` on the card). Also keep `heroMovies` and `topTrending` memoized so hovers never re-shuffle cards.
@@ -45,11 +45,19 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Every device (PC, Android, iOS Safari) and episode downloader now bypass Vercel `/api/proxy/segment` cleanly when a Cloudflare Worker is configured.
+  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Every source and HLS stream mode now shares bidirectional resume state accurately.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.10c Bidirectional Cross-Source Resume Sync Fix (Commit & Push)
+- **Files Touched**:
+  - `src/lib/watchUtils.ts`, `tests/v13-features.test.ts`: Hardened `normalizeEpisodeWatchKey` (`isSingleEpisode` always maps to `'full'`, strips `1080p`/`720p`/`4k` tokens before numeric regex).
+  - `src/lib/storage.ts`, `src/app/watch/[source]/[slug]/page.tsx`: Passed `isSingleEpisodeMovie` consistently across `activeEpKey`, history lookup, and source/server switching; added `deleteEpisodeProgress` triggered on `"Xem từ đầu"`.
+  - `src/components/VideoPlayer.tsx`: Replaced `Math.max(initialTimeRef, liveTimeRef)` with unified `liveTimeRef` synced via `lastInitialTimePropRef` so backward seeks & `"Xem từ đầu"` propagate cleanly across all sources and stream toggles; added `pendingInitialSeekRef` guard preventing startup `0s` ticks or early teardown from clobbering carried resume time.
+- **Why / Root Cause**: `Math.max(...)` prevented backward seeks/restarts from overriding an earlier higher timestamp when switching streams or sources, single-episode sources with numeric/resolution slugs (`1`, `full-1080p`) could produce distinct `episodeSyncKey` values, and unguarded `timeupdate` startup ticks could zero out `liveTimeRef` on quick switches.
+- **Verification**: `npm test` (`61/61` pass after final edit), `npm run build` (exit 0 after final edit), and live E2E on `http://localhost:3000`: backward seek (`36:46` -> `-120s` -> `35:08`/`35:11`) survived toggling `Lọc QC HLS` (`35:11` / `35:34`) and switching `KKPhim -> Phim4K` (`35:50`), rapid switch `Phim4K -> KKPhim -> NguonC -> Phim4K` stayed synced (`36:05` -> `36:08`), and `"Xem từ đầu"` + `+40s` (`0:50`) synced to `KKPhim` (`00:52`) with `0` page/app errors.
 
 ### 2026-12-17 — v2.10b Zero-Vercel Routing for iOS Safari & Episode Downloader (Commit & Push)
 - **Files Touched**:

@@ -21,7 +21,11 @@ import { useStore } from '@/components/StoreProvider';
 import { VideoPlayer } from '@/components/VideoPlayer';
 import { pickBestSourceMatch, sortSourceMatchesByBestQuality } from '@/lib/qualityRank';
 import { buildCanonicalKey } from '@/lib/sources/aggregator';
-import { getEpisodeProgress, saveEpisodeProgress } from '@/lib/storage';
+import {
+  deleteEpisodeProgress,
+  getEpisodeProgress,
+  saveEpisodeProgress,
+} from '@/lib/storage';
 import {
   areSameEpisode,
   findBestHistoryForMovie,
@@ -188,8 +192,8 @@ export default function WatchPage({
 
           if (chosenEp) {
             setActiveEpSlug(chosenEp.slug);
-            const chosenEpKey = normalizeEpisodeWatchKey(chosenEp);
-            const isSingleEp = (firstServer?.episodes.length || 0) === 1;
+            const isSingleEp = (firstServer?.episodes.length || 0) <= 1;
+            const chosenEpKey = normalizeEpisodeWatchKey(chosenEp, isSingleEp);
             const epProgress = getEpisodeProgress(cKey, chosenEpKey);
             const savedMatchesEp =
               saved &&
@@ -299,7 +303,8 @@ export default function WatchPage({
     (currentTime: number, duration: number) => {
       if (!detail || !activeMatch || !activeEpisode || !activeServer) return;
       liveTimeRef.current = currentTime;
-      const epKey = normalizeEpisodeWatchKey(activeEpisode);
+      const isSingleEp = (activeServer.episodes.length || 0) <= 1;
+      const epKey = normalizeEpisodeWatchKey(activeEpisode, isSingleEp);
       if (epKey) {
         saveEpisodeProgress(canonicalKey, epKey, currentTime, duration);
       }
@@ -333,7 +338,8 @@ export default function WatchPage({
 
   const resolveSavedTimeForEpisode = useCallback(
     (ep: EpisodeItem, totalEpCount = 1): number => {
-      const epKey = normalizeEpisodeWatchKey(ep);
+      const isSingleEp = totalEpCount <= 1;
+      const epKey = normalizeEpisodeWatchKey(ep, isSingleEp);
       const localEp = getEpisodeProgress(canonicalKey, epKey);
       const saved = detail
         ? findBestHistoryForMovie(history, {
@@ -349,7 +355,7 @@ export default function WatchPage({
         areSameEpisode(
           { slug: saved.episodeSlug, name: saved.episodeName },
           ep,
-          totalEpCount === 1
+          isSingleEp
         )
           ? resolveResumeSeconds(saved.currentTime, saved.duration)
           : 0;
@@ -370,7 +376,13 @@ export default function WatchPage({
     const currentSec = liveTimeRef.current;
     setCarryTimestamp(currentSec);
     if (activeEpisode && currentSec > 3) {
-      saveEpisodeProgress(canonicalKey, normalizeEpisodeWatchKey(activeEpisode), currentSec, 0);
+      const isSingleEp = (activeServer?.episodes.length || 0) <= 1;
+      saveEpisodeProgress(
+        canonicalKey,
+        normalizeEpisodeWatchKey(activeEpisode, isSingleEp),
+        currentSec,
+        0
+      );
     }
     setResolvedHlsUrl(null);
     setActiveSourceId(match.sourceId);
@@ -393,7 +405,13 @@ export default function WatchPage({
     const currentSec = liveTimeRef.current;
     setCarryTimestamp(currentSec);
     if (activeEpisode && currentSec > 3) {
-      saveEpisodeProgress(canonicalKey, normalizeEpisodeWatchKey(activeEpisode), currentSec, 0);
+      const isSingleEp = (activeServer?.episodes.length || 0) <= 1;
+      saveEpisodeProgress(
+        canonicalKey,
+        normalizeEpisodeWatchKey(activeEpisode, isSingleEp),
+        currentSec,
+        0
+      );
     }
     setResolvedHlsUrl(null);
     setActiveServerIdx(srvIdx);
@@ -535,7 +553,10 @@ export default function WatchPage({
   const fav = isFavorite(canonicalKey, detail.primarySlug);
   const skipRule = getShowSkipRule(canonicalKey);
   const watchedCount = getWatchedCount(canonicalKey);
-  const activeEpKey = activeEpisode ? normalizeEpisodeWatchKey(activeEpisode) : '';
+  const isSingleEpisodeMovie = (activeServer?.episodes.length || 0) <= 1;
+  const activeEpKey = activeEpisode
+    ? normalizeEpisodeWatchKey(activeEpisode, isSingleEpisodeMovie)
+    : '';
   const activeEpWatched = activeEpKey ? isEpisodeWatched(canonicalKey, activeEpKey) : false;
   const activeMatchIndex = Math.max(
     0,
@@ -641,6 +662,12 @@ export default function WatchPage({
         onResolvedStream={(url) => setResolvedHlsUrl(url)}
         onLiveTimeChange={(sec) => {
           liveTimeRef.current = sec;
+          if (sec <= 1) {
+            setCarryTimestamp(0);
+            if (activeEpKey) {
+              deleteEpisodeProgress(canonicalKey, activeEpKey);
+            }
+          }
         }}
         onProgress={handleProgress}
         onPrevEpisode={handlePrevEpisode}

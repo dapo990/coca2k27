@@ -195,6 +195,18 @@ export function clearEpisodeProgress(): void {
   }
 }
 
+export function deleteEpisodeProgress(canonicalKey: string, epKey: string): void {
+  if (!canonicalKey || !epKey || !hasStorage()) return;
+  const rawMap = readJson<EpisodeProgressMap>(KEYS.episodeProgress, {});
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return;
+  const key = buildEpisodeProgressKey(canonicalKey, epKey);
+  if (key in rawMap) {
+    const next = { ...rawMap };
+    delete next[key];
+    writeJson(KEYS.episodeProgress, next);
+  }
+}
+
 export function buildBackupPayload(data: {
   sources: SourceConfig[];
   history: WatchHistoryEntry[];

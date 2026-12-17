@@ -20,6 +20,8 @@ test('normalizeEpisodeWatchKey unifies numeric episode labels across sources', (
   assert.equal(normalizeEpisodeWatchKey({ slug: 'tap-15', name: '15' }), 'num:15');
   assert.equal(normalizeEpisodeWatchKey({ slug: 'Full', name: 'Full' }), 'full');
   assert.equal(normalizeEpisodeWatchKey({ slug: 'tap-full', name: 'Full HD Vietsub' }), 'full');
+  assert.equal(normalizeEpisodeWatchKey({ slug: 'full-1080p', name: 'Full 1080p' }), 'full');
+  assert.equal(normalizeEpisodeWatchKey({ slug: '1', name: 'Full' }, true), 'full');
 });
 
 test('areSameEpisode, resolveResumeSeconds, and findBestHistoryForMovie match cross-source progress', () => {

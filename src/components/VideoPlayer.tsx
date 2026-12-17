@@ -101,6 +101,8 @@ export function VideoPlayer({
   // Refs prevent HLS re-initialization on progress/prefs updates while keeping exact live position across streams
   const initialTimeRef = useRef<number>(initialTime);
   const liveTimeRef = useRef<number>(initialTime);
+  const lastInitialTimePropRef = useRef<number>(initialTime);
+  const pendingInitialSeekRef = useRef<boolean>(false);
   const introSecRef = useRef<number>(introSec);
   const prefsRef = useRef(prefs);
   const onProgressRef = useRef(onProgress);
@@ -109,9 +111,11 @@ export function VideoPlayer({
 
   if (lastEpisodeSyncKeyRef.current !== episodeSyncKey) {
     lastEpisodeSyncKeyRef.current = episodeSyncKey;
+    lastInitialTimePropRef.current = initialTime || 0;
     liveTimeRef.current = initialTime || 0;
-  } else if (initialTime > liveTimeRef.current + 1) {
-    liveTimeRef.current = initialTime;
+  } else if (lastInitialTimePropRef.current !== (initialTime || 0)) {
+    lastInitialTimePropRef.current = initialTime || 0;
+    liveTimeRef.current = initialTime || 0;
   }
 
   initialTimeRef.current = initialTime;
@@ -337,18 +341,14 @@ export function VideoPlayer({
         : 'direct'
     );
 
-    const targetResume = resolveResumeSeconds(
-      Math.max(initialTimeRef.current, liveTimeRef.current)
-    );
+    const targetResume = resolveResumeSeconds(liveTimeRef.current);
+    pendingInitialSeekRef.current = targetResume > 0;
     let appliedResume = false;
     let metaSeekDone = false;
     const tryApplyInitialSeek = () => {
       if (appliedResume) return;
       appliedResume = true;
-      const resumeAt = resolveResumeSeconds(
-        Math.max(initialTimeRef.current, liveTimeRef.current),
-        video.duration
-      );
+      const resumeAt = resolveResumeSeconds(liveTimeRef.current, video.duration);
       const intro = introSecRef.current;
       const currentPrefs = prefsRef.current;
 
@@ -356,16 +356,23 @@ export function VideoPlayer({
         if (Math.abs(video.currentTime - resumeAt) > 2) {
           video.currentTime = resumeAt;
         }
+        if (video.readyState >= 1 && Math.abs(video.currentTime - resumeAt) <= 2) {
+          pendingInitialSeekRef.current = false;
+        }
         setResumeBanner(resumeAt);
-      } else if (
-        currentPrefs.autoSkipIntro &&
-        intro > 0 &&
-        resumeAt <= 3 &&
-        (!video.duration || intro < video.duration - 10)
-      ) {
-        const fromTime = video.currentTime || 0;
-        video.currentTime = intro;
-        setSkipBanner({ fromTime, toTime: intro });
+      } else {
+        pendingInitialSeekRef.current = false;
+        if (
+          currentPrefs.autoSkipIntro &&
+          intro > 0 &&
+          (!video.duration || intro < video.duration - 10)
+        ) {
+          const fromTime = video.currentTime || 0;
+          video.currentTime = intro;
+          liveTimeRef.current = intro;
+          onLiveTimeChangeRef.current?.(intro, video.duration || 0);
+          setSkipBanner({ fromTime, toTime: intro });
+        }
       }
       video.playbackRate = currentPrefs.playbackRate || 1;
       video.volume = currentPrefs.volume ?? 1;
@@ -412,14 +419,12 @@ export function VideoPlayer({
       const onLoadedMetaSeek = () => {
         if (metaSeekDone) return;
         metaSeekDone = true;
-        const resumeAt = resolveResumeSeconds(
-          Math.max(initialTimeRef.current, liveTimeRef.current),
-          video.duration
-        );
+        const resumeAt = resolveResumeSeconds(liveTimeRef.current, video.duration);
         if (resumeAt > 0 && Math.abs(video.currentTime - resumeAt) > 2) {
           video.currentTime = resumeAt;
           setResumeBanner(resumeAt);
         }
+        pendingInitialSeekRef.current = false;
       };
       video.addEventListener('loadedmetadata', onLoadedMetaSeek);
 
@@ -458,7 +463,11 @@ export function VideoPlayer({
 
       return () => {
         video.removeEventListener('loadedmetadata', onLoadedMetaSeek);
-        if (Number.isFinite(video.currentTime) && video.currentTime > 3) {
+        if (
+          !pendingInitialSeekRef.current &&
+          Number.isFinite(video.currentTime) &&
+          video.currentTime > 3
+        ) {
           liveTimeRef.current = video.currentTime;
           onLiveTimeChangeRef.current?.(video.currentTime, video.duration || 0);
           if (Number.isFinite(video.duration) && video.duration > 0) {
@@ -673,6 +682,12 @@ export function VideoPlayer({
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
+    if (pendingInitialSeekRef.current) {
+      if (!Number.isFinite(video.currentTime) || video.currentTime < 2) {
+        return;
+      }
+      pendingInitialSeekRef.current = false;
+    }
     if (Number.isFinite(video.currentTime)) {
       liveTimeRef.current = video.currentTime;
       onLiveTimeChangeRef.current?.(
@@ -709,6 +724,10 @@ export function VideoPlayer({
     const video = videoRef.current;
     if (!video) return;
     if (Number.isFinite(video.currentTime)) {
+      if (pendingInitialSeekRef.current && video.currentTime < 2) {
+        return;
+      }
+      pendingInitialSeekRef.current = false;
       liveTimeRef.current = video.currentTime;
       onLiveTimeChangeRef.current?.(
         video.currentTime,
@@ -837,7 +856,15 @@ export function VideoPlayer({
               <button
                 type="button"
                 onClick={() => {
-                  if (videoRef.current) videoRef.current.currentTime = 0;
+                  pendingInitialSeekRef.current = false;
+                  if (videoRef.current) {
+                    videoRef.current.currentTime = 0;
+                    if (Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0) {
+                      onProgressRef.current(0, videoRef.current.duration);
+                    }
+                  }
+                  liveTimeRef.current = 0;
+                  onLiveTimeChangeRef.current?.(0, videoRef.current?.duration || 0);
                   setResumeBanner(null);
                 }}
                 className="inline-flex items-center gap-1 rounded-md bg-cinema-elevated px-2 py-1 text-[11px] font-medium text-cinema-text hover:text-cinema-gold"
@@ -1065,15 +1092,13 @@ export function VideoPlayer({
                 {prefs.sandboxEmbed ? 'Đang chặn popup iframe' : 'Iframe mở rộng'}
               </button>
 
-              {Math.max(initialTime || 0, liveTimeRef.current || 0) > 3 && (
+              {liveTimeRef.current > 3 && (
                 <span
-                  data-embed-resume-time={Math.floor(
-                    Math.max(initialTime || 0, liveTimeRef.current || 0)
-                  )}
+                  data-embed-resume-time={Math.floor(liveTimeRef.current)}
                   title="Mốc thời gian đang xem được giữ đồng bộ; khi chuyển sang nguồn HLS sẽ phát tiếp tại mốc này."
                   className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-bg px-2.5 py-1 font-mono text-cinema-gold"
                 >
-                  Mốc đang xem: {formatClock(Math.max(initialTime || 0, liveTimeRef.current || 0))}
+                  Mốc đang xem: {formatClock(liveTimeRef.current)}
                 </span>
               )}
 
