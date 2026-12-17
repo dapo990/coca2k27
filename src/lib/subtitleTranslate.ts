@@ -3,6 +3,8 @@ export interface VttCue {
   text: string;
 }
 
+export type TranslateProvider = 'google-direct' | 'google-proxy' | 'mymemory';
+
 const VIETNAMESE_DIACRITICS_RE =
   /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
 
@@ -102,41 +104,43 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-export async function translateBatchViaGoogle(
-  texts: readonly string[],
-  targetLang: 'vi' | 'en',
-  signal?: AbortSignal
-): Promise<string[]> {
-  if (texts.length === 0) return [];
-
-  const payload = texts.map((t, idx) => `@@${idx}@@\n${t}`).join('\n');
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
-    targetLang
-  )}&dt=t`;
-
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-    },
-    body: `q=${encodeURIComponent(payload)}`,
-    signal,
+export function buildVttFromTranslatedLines(
+  cues: readonly VttCue[],
+  translatedTexts: readonly string[],
+  bilingual: boolean
+): string {
+  const rebuiltCues: VttCue[] = cues.map((cue, idx) => {
+    const orig = stripCueTags(cue.text);
+    const trans = translatedTexts[idx] || orig;
+    if (!orig) return cue;
+    return {
+      timing: cue.timing,
+      text: bilingual && trans !== orig ? `${trans}\n${orig}` : trans,
+    };
   });
-  if (!res.ok) {
-    throw new Error(`Google Dịch trả về HTTP ${res.status}`);
-  }
+  return serializeVttCues(rebuiltCues);
+}
 
-  const json = (await res.json()) as unknown[];
-  const segments = Array.isArray(json?.[0]) ? (json[0] as unknown[][]) : [];
-  const translatedJoined = segments
-    .map((seg) => (typeof seg?.[0] === 'string' ? seg[0] : ''))
-    .join('');
+export function detectFallbackSourceLang(
+  sample: string,
+  targetLang: 'vi' | 'en'
+): string {
+  if (isLikelyVietnamese(sample)) return 'vi';
+  if (/[\u3040-\u30ff]/.test(sample)) return 'ja';
+  if (/[\uac00-\ud7af]/.test(sample)) return 'ko';
+  if (/[\u4e00-\u9fff]/.test(sample)) return 'zh-CN';
+  return targetLang === 'en' ? 'vi' : 'en';
+}
 
+export function parseMarkerTranslatedPayload(
+  translatedJoined: string,
+  originals: readonly string[]
+): string[] {
   if (!translatedJoined.trim()) {
-    return [...texts];
+    return [...originals];
   }
 
-  const results = [...texts];
+  const results = [...originals];
   const markerRe = /@@\s*(\d+)\s*@@/g;
   const matches: { idx: number; start: number; end: number }[] = [];
   let m: RegExpExecArray | null;
@@ -168,17 +172,158 @@ export async function translateBatchViaGoogle(
   return results;
 }
 
+export async function translateBatchViaGoogle(
+  texts: readonly string[],
+  targetLang: 'vi' | 'en',
+  signal?: AbortSignal
+): Promise<string[]> {
+  if (texts.length === 0) return [];
+
+  const payload = texts.map((t, idx) => `@@${idx}@@\n${t}`).join('\n');
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
+    targetLang
+  )}&dt=t`;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+    },
+    body: `q=${encodeURIComponent(payload)}`,
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(`Google Dịch trả về HTTP ${res.status}`);
+  }
+
+  const json = (await res.json()) as unknown[];
+  const segments = Array.isArray(json?.[0]) ? (json[0] as unknown[][]) : [];
+  const translatedJoined = segments
+    .map((seg) => (typeof seg?.[0] === 'string' ? seg[0] : ''))
+    .join('');
+
+  return parseMarkerTranslatedPayload(translatedJoined, texts);
+}
+
+export async function translateBatchViaServerProxy(
+  texts: readonly string[],
+  targetLang: 'vi' | 'en',
+  signal?: AbortSignal
+): Promise<string[]> {
+  if (texts.length === 0) return [];
+
+  const res = await fetch('/api/proxy/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ texts, targetLang }),
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(`Proxy dịch trả về HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { translations?: unknown };
+  const list = data?.translations;
+  if (!Array.isArray(list)) {
+    throw new Error('Phản hồi proxy dịch không hợp lệ');
+  }
+  return texts.map((orig, idx) => {
+    const val = list[idx];
+    return typeof val === 'string' && val.trim() ? val : orig;
+  });
+}
+
+export async function translateBatchViaMyMemory(
+  texts: readonly string[],
+  targetLang: 'vi' | 'en',
+  sourceLang: string,
+  signal?: AbortSignal
+): Promise<string[]> {
+  if (texts.length === 0) return [];
+
+  const pair =
+    sourceLang === targetLang ? (targetLang === 'en' ? 'vi|en' : 'en|vi') : `${sourceLang}|${targetLang}`;
+  const results = [...texts];
+
+  // MyMemory caps query at 500 chars: split into <= 400-char sub-chunks
+  const chunks: { startIdx: number; items: string[] }[] = [];
+  let curItems: string[] = [];
+  let curStart = 0;
+  let curChars = 0;
+
+  for (let i = 0; i < texts.length; i += 1) {
+    const item = texts[i];
+    const cost = item.length + 10;
+    if (curItems.length > 0 && curChars + cost > 400) {
+      chunks.push({ startIdx: curStart, items: curItems });
+      curStart = i;
+      curItems = [];
+      curChars = 0;
+    }
+    curItems.push(item);
+    curChars += cost;
+  }
+  if (curItems.length > 0) {
+    chunks.push({ startIdx: curStart, items: curItems });
+  }
+
+  for (let cIdx = 0; cIdx < chunks.length; cIdx += 1) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    if (cIdx > 0) {
+      await sleepWithSignal(180, signal);
+    }
+
+    const chunk = chunks[cIdx];
+    const payload = chunk.items.map((t, k) => `@@${k}@@\n${t}`).join('\n');
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+      payload
+    )}&langpair=${encodeURIComponent(pair)}`;
+
+    const res = await fetch(url, { signal });
+    if (!res.ok) {
+      throw new Error(`MyMemory trả về HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as {
+      responseStatus?: number | string;
+      quotaFinished?: boolean;
+      responseData?: { translatedText?: string };
+    };
+    const respStatus = Number(json?.responseStatus ?? 200);
+    if (json?.quotaFinished === true || respStatus >= 400) {
+      throw new Error(`MyMemory tạm hết hạn mức (HTTP ${respStatus})`);
+    }
+    const translatedJoined = json?.responseData?.translatedText || '';
+    if (!translatedJoined.trim()) {
+      throw new Error('MyMemory không trả về nội dung dịch');
+    }
+    const parsed = parseMarkerTranslatedPayload(translatedJoined, chunk.items);
+    parsed.forEach((line, k) => {
+      results[chunk.startIdx + k] = line;
+    });
+  }
+
+  return results;
+}
+
 export async function translateVttWithGoogle(
   vttText: string,
   options?: {
     targetLang?: 'vi' | 'en';
     bilingual?: boolean;
     force?: boolean;
+    enableFallback?: boolean;
     signal?: AbortSignal;
     batchDelayMs?: number;
     maxRetries?: number;
     onProgress?: (done: number, total: number) => void;
-    onPartialVtt?: (vtt: string, done: number, total: number) => void;
+    onPartialVtt?: (
+      vtt: string,
+      done: number,
+      total: number,
+      translatedTexts?: string[],
+      provider?: TranslateProvider
+    ) => void;
     translator?: (
       texts: readonly string[],
       targetLang: 'vi' | 'en',
@@ -191,6 +336,9 @@ export async function translateVttWithGoogle(
   skippedAlreadyTarget: boolean;
   partial: boolean;
   failedBatches: number;
+  provider: TranslateProvider;
+  cues: VttCue[];
+  translatedTexts: string[];
 }> {
   const targetLang = options?.targetLang || 'vi';
   const bilingual = Boolean(options?.bilingual);
@@ -203,9 +351,13 @@ export async function translateVttWithGoogle(
       skippedAlreadyTarget: false,
       partial: false,
       failedBatches: 0,
+      provider: 'google-direct',
+      cues: [],
+      translatedTexts: [],
     };
   }
 
+  const rawLines = cues.map((c) => stripCueTags(c.text));
   const sampleText = cues
     .slice(0, 20)
     .map((c) => stripCueTags(c.text))
@@ -219,6 +371,9 @@ export async function translateVttWithGoogle(
       skippedAlreadyTarget: true,
       partial: false,
       failedBatches: 0,
+      provider: 'google-direct',
+      cues,
+      translatedTexts: rawLines,
     };
   }
 
@@ -252,27 +407,21 @@ export async function translateVttWithGoogle(
     batches.push(currentBatch);
   }
 
-  const translateFn = options?.translator || translateBatchViaGoogle;
-  const translatedTexts = cues.map((c) => stripCueTags(c.text));
-  const batchDelayMs = options?.batchDelayMs ?? (options?.translator ? 0 : 350);
+  const translatedTexts = [...rawLines];
+  const batchDelayMs = options?.batchDelayMs ?? (options?.translator ? 0 : 400);
   const maxRetries = Math.max(0, options?.maxRetries ?? 2);
   const retryBackoffsMs = [1500, 3500];
+  const useCustomTranslator = Boolean(options?.translator);
+  const enableFallback = options?.enableFallback ?? !useCustomTranslator;
+  const sourceLang = detectFallbackSourceLang(sampleText, targetLang);
 
-  const buildRebuiltVtt = (): string => {
-    const rebuiltCues: VttCue[] = cues.map((cue, idx) => {
-      const orig = stripCueTags(cue.text);
-      const trans = translatedTexts[idx] || orig;
-      if (!orig) return cue;
-      return {
-        timing: cue.timing,
-        text: bilingual && trans !== orig ? `${trans}\n${orig}` : trans,
-      };
-    });
-    return serializeVttCues(rebuiltCues);
-  };
+  const buildRebuiltVtt = (): string =>
+    buildVttFromTranslatedLines(cues, translatedTexts, bilingual);
 
   let doneCount = 0;
   let failedBatches = 0;
+  let activeProvider: TranslateProvider = 'google-direct';
+  const providerOrder: TranslateProvider[] = ['google-direct', 'google-proxy', 'mymemory'];
 
   for (let bIdx = 0; bIdx < batches.length; bIdx += 1) {
     if (options?.signal?.aborted) {
@@ -287,22 +436,65 @@ export async function translateVttWithGoogle(
     let outputs: string[] | null = null;
     let lastError: unknown = null;
 
-    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-      if (attempt > 0) {
-        const waitMs =
-          batchDelayMs > 0 ? retryBackoffsMs[attempt - 1] ?? 3500 : 0;
-        if (waitMs > 0) {
-          await sleepWithSignal(waitMs, options?.signal);
+    if (useCustomTranslator || !enableFallback) {
+      const translateFn = options?.translator || translateBatchViaGoogle;
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        if (attempt > 0) {
+          const waitMs =
+            batchDelayMs > 0 ? retryBackoffsMs[attempt - 1] ?? 3500 : 0;
+          if (waitMs > 0) {
+            await sleepWithSignal(waitMs, options?.signal);
+          }
+        }
+        try {
+          outputs = await translateFn(inputs, targetLang, options?.signal);
+          break;
+        } catch (err) {
+          if (isAbortError(err, options?.signal)) {
+            throw err;
+          }
+          lastError = err;
         }
       }
-      try {
-        outputs = await translateFn(inputs, targetLang, options?.signal);
-        break;
-      } catch (err) {
-        if (isAbortError(err, options?.signal)) {
-          throw err;
+    } else {
+      const startProviderIdx = Math.max(0, providerOrder.indexOf(activeProvider));
+      for (let pIdx = startProviderIdx; pIdx < providerOrder.length; pIdx += 1) {
+        const candidate = providerOrder[pIdx];
+        try {
+          if (candidate === 'google-direct') {
+            outputs = await translateBatchViaGoogle(inputs, targetLang, options?.signal);
+          } else if (candidate === 'google-proxy') {
+            outputs = await translateBatchViaServerProxy(inputs, targetLang, options?.signal);
+          } else {
+            // Retry MyMemory once after a brief pause on transient error
+            try {
+              outputs = await translateBatchViaMyMemory(
+                inputs,
+                targetLang,
+                sourceLang,
+                options?.signal
+              );
+            } catch (memErr) {
+              if (isAbortError(memErr, options?.signal)) {
+                throw memErr;
+              }
+              await sleepWithSignal(800, options?.signal);
+              outputs = await translateBatchViaMyMemory(
+                inputs,
+                targetLang,
+                sourceLang,
+                options?.signal
+              );
+            }
+          }
+          activeProvider = candidate;
+          break;
+        } catch (err) {
+          if (isAbortError(err, options?.signal)) {
+            throw err;
+          }
+          lastError = err;
         }
-        lastError = err;
       }
     }
 
@@ -315,11 +507,14 @@ export async function translateVttWithGoogle(
           skippedAlreadyTarget: false,
           partial: true,
           failedBatches,
+          provider: activeProvider,
+          cues,
+          translatedTexts,
         };
       }
-      throw lastError instanceof Error
+      throw lastError instanceof Error && !lastError.message.toLowerCase().includes('failed to fetch')
         ? lastError
-        : new Error('Không dịch được phụ đề');
+        : new Error('Tạm không kết nối được máy chủ dịch. Vui lòng thử lại sau.');
     }
 
     batch.forEach((cueIdx, k) => {
@@ -332,7 +527,9 @@ export async function translateVttWithGoogle(
     options?.onPartialVtt?.(
       buildRebuiltVtt(),
       doneCount,
-      nonEmptyIndices.length
+      nonEmptyIndices.length,
+      [...translatedTexts],
+      activeProvider
     );
   }
 
@@ -342,5 +539,8 @@ export async function translateVttWithGoogle(
     skippedAlreadyTarget: false,
     partial: failedBatches > 0,
     failedBatches,
+    provider: activeProvider,
+    cues,
+    translatedTexts,
   };
 }

@@ -1,15 +1,15 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.16 (Full Subtitle Appearance Customization) committed & pushed to `origin/main` (`npm test` 67/67 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified all 8 subtitle style controls — `32px`, `serif`, `#facc15`, `#450a0a` at `60%` opacity, `thick` `#3b82f6` border, Bold, Italic, Underline — applied live to preview & `<video>::cue` CSS vars with zero HLS reload, rendered on live VTT cue, persisted across reload, and reset cleanly via `Mặc định`; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
+- **Status**: v2.16b (Resilient 3-Tier Subtitle Translation Fallback & Instant Zero-Network `Song ngữ` Toggle) committed & pushed to `origin/main` (`npm test` 68/68 pass, `npm run build` exit 0; unauthenticated `POST /api/proxy/translate` confirmed HTTP `401`; live E2E on `http://localhost:3000` verified when `translate.googleapis.com` returned `429`/CORS block, client automatically fell back via `/api/proxy/translate` -> `api.mymemory.translated.net` `HTTP 200` translating `280` cues with zero `"Failed to fetch"` crash, and toggling `Song ngữ` ON/OFF/ON updated status & `<track>` `blob:` URL instantaneously with `0` new translation requests; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
-  - `npm test` -> `67/67` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `68/68` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
   - `src/lib/subtitleStyle.ts`, `src/app/globals.css`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Persisted `PlayerPrefs.subtitleStyle` (`12–44px` size, 6 fonts, text color + swatches, background color + `0–100%` opacity, `none`/`shadow`/`thin`/`thick` border + edge color, `B`/`I`/`U`), live preview + reset panel (`Kiểu chữ`), and 8 CSS custom properties bound to `video::cue`.
-  - `src/lib/subtitleTranslate.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Browser-direct Google Translate (`POST https://translate.googleapis.com/translate_a/single`, `<= 70` cues / `<= 4200` chars per batch, sequential `350ms` pacing, retry/backoff, `onPartialVtt` progressive VTT updates, Vietnamese detection skip, bilingual mode, `0 B` Vercel), enabled by default (`autoTranslateSub: true`, `translateSubTarget: 'vi'`).
+  - `src/lib/subtitleTranslate.ts`, `src/app/api/proxy/translate/route.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — 3-tier resilient subtitle translator (`google-direct` -> `POST /api/proxy/translate` -> browser-direct `api.mymemory.translated.net` `<= 400`-char chunks, `0 B` Vercel for direct & MyMemory), `translatedLinesCacheRef` caching, and `useMemo`-driven zero-network `Song ngữ` toggling (`buildVttFromTranslatedLines`), enabled by default (`autoTranslateSub: true`, `translateSubTarget: 'vi'`).
   - `src/app/api/proxy/hls/route.ts`, `src/lib/downloader.ts`, `src/components/{VideoPlayer,DownloadButton,BatchDownloadPanel}.tsx` — Zero-Vercel iOS Safari & Downloader Worker routing (`/api/proxy/hls` rewrites `proxySegments=1` segments to `SiteSettings.segmentProxyUrl` Worker; Safari native HLS routes directly via Worker or clean Embed; `downloadHlsEpisode` strips disguised PNG TS headers client-side and falls back to Worker).
   - `src/lib/server/loginAudit.ts`, `src/app/api/auth/{login,me}/route.ts`, `src/app/api/admin/users/route.ts`, `src/components/AdminUsersDrawer.tsx` — Per-account login IP, OS/browser device parser, & Vercel city/country audit (`phimgop:user:logins:<userId>`, capped at 10 newest entries, deduplicated by IP+device, 15-min throttled `/api/auth/me` session capture, Admin-only display inside user cards and Admin profile tab, and cascade cleanup via `deleteUserLoginHistory`).
   - `src/lib/qualityRank.ts`, `src/lib/streamResolver.ts`, `src/lib/sources/aggregator.ts`, `src/app/api/movie/route.ts`, `src/lib/types.ts`, `src/app/watch/[source]/[slug]/page.tsx`, `src/components/VideoPlayer.tsx` — Quality ranking + stream resolution/release-title parsers (`parseQualityRank`, `parseQualityFromResolution`, `parseQualityFromReleaseTitle`, `scoreMovieSourceRef`, `scoreSourceDetailMatch`, `sortSourceMatchesByBestQuality`, `pickBestSourceMatch`, `pickHighestHlsLevel`), parallel `.m3u8`/embed stream probing in `fetchUnifiedDetail` (`probeStreamQuality: !previewOnly`, cached 10 min via `apiCache`), default best-source auto-selection + `Tốt nhất` badge on Watch, and highest-resolution default `hls.startLevel`/`currentLevel`.
@@ -46,11 +46,20 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Users can open `Phụ đề` -> `Kiểu chữ` on any HLS stream to customize size, font, color, background/opacity, border/outline, bold, italic, and underline (synced per account).
+  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Toggling `Song ngữ` formats cached translations instantaneously with zero API calls, and subtitle translation falls back automatically if Google rate-limits an IP.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.16b Resilient Translation Fallback & Instant Zero-Network `Song ngữ` Toggle (Commit & Push)
+- **Files Touched**:
+  - `src/lib/subtitleTranslate.ts`: Extracted `buildVttFromTranslatedLines`, `detectFallbackSourceLang`, and `parseMarkerTranslatedPayload`; added `translateBatchViaServerProxy` (`/api/proxy/translate`) and `translateBatchViaMyMemory` (`<= 400`-char chunks to `api.mymemory.translated.net`); updated `translateVttWithGoogle` to step automatically through `google-direct -> google-proxy -> mymemory` whenever an IP is rate-limited (`429`/CORS).
+  - `src/app/api/proxy/translate/route.ts`: Created `canUserAccessPlayback`-gated `POST` endpoint (`401` for guests) proxying `translateBatchViaGoogle` via Vercel server IP as Tier 2 fallback.
+  - `src/components/VideoPlayer.tsx`: Removed `prefs.bilingualSub` from the translation fetch `useEffect` dependency array, added `translatedLinesCacheRef` per `(subtitle, targetLang)`, computed `translatedVtt` and `translateSubStatus` via `useMemo` so toggling `Song ngữ` updates instantaneously with `0` network calls.
+  - `tests/v13-features.test.ts`: Added unit test verifying `detectFallbackSourceLang`, `parseMarkerTranslatedPayload`, and `buildVttFromTranslatedLines` (`68` total tests).
+- **Why / Root Cause**: Clicking `Song ngữ: Bật` triggered a full re-translation of thousands of cues (`prefs.bilingualSub` was in the fetch `useEffect` deps), hitting Google Translate IP rate-limiting (HTTP `429` without CORS headers -> `Failed to fetch`).
+- **Verification**: `npm test` (`68/68` pass), `npm run build` (exit 0), unauthenticated `POST /api/proxy/translate` returned HTTP `401`, and live E2E on `http://localhost:3000` (Phim4K Oppenheimer while IP was Google-429'd): automatic fallback to MyMemory translated `280` cues with zero `"Failed to fetch"` error, toggling `Song ngữ` ON/OFF/ON fired `0` translation network requests while regenerating `<track>` `blob:` URLs cleanly.
 
 ### 2026-12-17 — v2.16 Full Subtitle Appearance Customization (Commit & Push)
 - **Files Touched**:

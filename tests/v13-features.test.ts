@@ -14,7 +14,10 @@ import {
   shouldTriggerOutroSkip,
 } from '../src/lib/watchUtils';
 import {
+  buildVttFromTranslatedLines,
+  detectFallbackSourceLang,
   isLikelyVietnamese,
+  parseMarkerTranslatedPayload,
   parseVttCues,
   serializeVttCues,
   translateVttWithGoogle,
@@ -321,4 +324,29 @@ test('subtitleStyle normalizes clamping, colors, borders, and generates video::c
   assert.equal(vars['--cue-font-weight'], '700');
   assert.equal(vars['--cue-font-style'], 'italic');
   assert.equal(vars['--cue-text-decoration'], 'underline');
+});
+
+test('subtitleTranslate fallback language detection, marker parsing, and instant bilingual formatter work cleanly', () => {
+  assert.equal(
+    detectFallbackSourceLang('Xin chào mọi người, hôm nay xem phim gì?', 'en'),
+    'vi'
+  );
+  assert.equal(detectFallbackSourceLang('こんにちは、元気ですか？', 'vi'), 'ja');
+  assert.equal(detectFallbackSourceLang('안녕하세요 반갑습니다', 'vi'), 'ko');
+  assert.equal(detectFallbackSourceLang('你好，很高兴认识你', 'vi'), 'zh-CN');
+  assert.equal(detectFallbackSourceLang('Hello everyone!', 'vi'), 'en');
+
+  const parsed = parseMarkerTranslatedPayload(
+    '@@0@@\nHello world\n@@1@@\nHow are you?',
+    ['Xin chào', 'Bạn khỏe không?']
+  );
+  assert.deepEqual(parsed, ['Hello world', 'How are you?']);
+
+  const cues = parseVttCues(
+    ['WEBVTT', '', '00:00:01.000 --> 00:00:03.000', 'Xin chào'].join('\n')
+  );
+  const singleVtt = buildVttFromTranslatedLines(cues, ['Hello'], false);
+  const bilingualVtt = buildVttFromTranslatedLines(cues, ['Hello'], true);
+  assert.equal(singleVtt.includes('Hello\nXin chào'), false);
+  assert.equal(bilingualVtt.includes('Hello\nXin chào'), true);
 });

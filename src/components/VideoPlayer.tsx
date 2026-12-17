@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
   AlertTriangle,
@@ -37,7 +37,12 @@ import {
   buildSubtitlePreviewCss,
   normalizeSubtitleStyle,
 } from '@/lib/subtitleStyle';
-import { translateVttWithGoogle } from '@/lib/subtitleTranslate';
+import {
+  type TranslateProvider,
+  buildVttFromTranslatedLines,
+  parseVttCues,
+  translateVttWithGoogle,
+} from '@/lib/subtitleTranslate';
 import {
   parseClockToSeconds,
   resolveResumeSeconds,
@@ -175,16 +180,34 @@ export function VideoPlayer({
   const [draftOutroSec, setDraftOutroSec] = useState<number>(outroSec);
 
   const subInputRef = useRef<HTMLInputElement>(null);
+  const translatedLinesCacheRef = useRef<
+    Map<
+      string,
+      {
+        translatedTexts: string[];
+        translatedCount: number;
+        partial: boolean;
+        provider: TranslateProvider;
+        skipped: boolean;
+      }
+    >
+  >(new Map());
   const [showSubBar, setShowSubBar] = useState(false);
   const [subName, setSubName] = useState<string>('');
   const [baseVtt, setBaseVtt] = useState<string>('');
-  const [translatedVtt, setTranslatedVtt] = useState<string>('');
+  const [translatedLines, setTranslatedLines] = useState<string[] | null>(null);
+  const [translateMeta, setTranslateMeta] = useState<{
+    count: number;
+    partial: boolean;
+    provider: TranslateProvider;
+    skipped: boolean;
+  } | null>(null);
+  const [translateError, setTranslateError] = useState<string | null>(null);
   const [translatingSub, setTranslatingSub] = useState<boolean>(false);
   const [translateSubProgress, setTranslateSubProgress] = useState<{
     done: number;
     total: number;
   } | null>(null);
-  const [translateSubStatus, setTranslateSubStatus] = useState<string | null>(null);
   const [subOffsetSec, setSubOffsetSec] = useState<number>(0);
   const [subEnabled, setSubEnabled] = useState<boolean>(true);
   const [showSubStylePanel, setShowSubStylePanel] = useState<boolean>(false);
@@ -582,27 +605,89 @@ export function VideoPlayer({
     hasEmbed,
   ]);
 
-  // Google Live Auto-Translate for subtitle track directly in browser (0 B Vercel)
+  const parsedBaseCues = useMemo(
+    () => (baseVtt ? parseVttCues(baseVtt) : []),
+    [baseVtt]
+  );
+
+  // Format single-language or bilingual VTT instantly without re-querying any translation API
+  const translatedVtt = useMemo(() => {
+    if (!baseVtt || !translatedLines || parsedBaseCues.length === 0) return '';
+    return buildVttFromTranslatedLines(
+      parsedBaseCues,
+      translatedLines,
+      Boolean(prefs.bilingualSub)
+    );
+  }, [baseVtt, parsedBaseCues, translatedLines, prefs.bilingualSub]);
+
+  const translateSubStatus = useMemo(() => {
+    if (!baseVtt) return null;
+    if (prefs.autoTranslateSub === false) return 'Đang tắt Google Dịch';
+    if (translatingSub) return 'Đang dịch phụ đề trực tiếp bằng Google Dịch...';
+    if (translateError) return `Lỗi Google Dịch: ${translateError}`;
+    if (!translateMeta) return null;
+    if (translateMeta.skipped) return 'Phụ đề gốc đã là Tiếng Việt';
+    const providerLabel =
+      translateMeta.provider === 'mymemory' ? 'Dịch dự phòng' : 'Google Dịch';
+    const langTag = `${prefs.translateSubTarget === 'en' ? 'EN' : 'VI'}${
+      prefs.bilingualSub ? ' · Song ngữ' : ''
+    }`;
+    const vercelTag =
+      translateMeta.provider === 'google-proxy' ? 'qua máy chủ' : '0 B Vercel';
+    if (translateMeta.partial) {
+      return `${providerLabel} (${langTag}): đã dịch ${translateMeta.count} câu (tạm dừng do giới hạn · ${vercelTag})`;
+    }
+    return `${providerLabel} (${langTag}): ${translateMeta.count} câu (${vercelTag})`;
+  }, [
+    baseVtt,
+    prefs.autoTranslateSub,
+    prefs.translateSubTarget,
+    prefs.bilingualSub,
+    translatingSub,
+    translateError,
+    translateMeta,
+  ]);
+
+  // Live auto-translate subtitle track cleanly with cache + 3-tier resilient fallback
   useEffect(() => {
     const enabled = prefs.autoTranslateSub !== false;
     if (!baseVtt || !enabled) {
-      setTranslatedVtt('');
+      setTranslatedLines(null);
+      setTranslateMeta(null);
+      setTranslateError(null);
       setTranslatingSub(false);
       setTranslateSubProgress(null);
-      setTranslateSubStatus(enabled ? null : 'Đang tắt Google Dịch');
+      return;
+    }
+
+    const targetLang = prefs.translateSubTarget === 'en' ? 'en' : 'vi';
+    const cacheKey = `${baseVtt.length}:${baseVtt.slice(0, 80)}:${baseVtt.slice(
+      -80
+    )}::${targetLang}`;
+    const cached = translatedLinesCacheRef.current.get(cacheKey);
+    if (cached) {
+      setTranslateError(null);
+      setTranslatingSub(false);
+      setTranslateSubProgress(null);
+      setTranslatedLines(cached.skipped ? null : cached.translatedTexts);
+      setTranslateMeta({
+        count: cached.translatedCount,
+        partial: cached.partial,
+        provider: cached.provider,
+        skipped: cached.skipped,
+      });
       return;
     }
 
     const controller = new AbortController();
-    const targetLang = prefs.translateSubTarget === 'en' ? 'en' : 'vi';
-    const bilingual = Boolean(prefs.bilingualSub);
     setTranslatingSub(true);
+    setTranslateError(null);
     setTranslateSubProgress(null);
-    setTranslateSubStatus('Đang dịch phụ đề trực tiếp bằng Google Dịch...');
+    setTranslateMeta(null);
 
     translateVttWithGoogle(baseVtt, {
       targetLang,
-      bilingual,
+      bilingual: false,
       force: targetLang !== 'vi',
       signal: controller.signal,
       onProgress: (done, total) => {
@@ -610,39 +695,54 @@ export function VideoPlayer({
           setTranslateSubProgress({ done, total });
         }
       },
-      onPartialVtt: (partialVtt, done, total) => {
-        if (!controller.signal.aborted) {
-          setTranslatedVtt(partialVtt);
+      onPartialVtt: (_partialVtt, done, total, partialTexts, provider) => {
+        if (!controller.signal.aborted && partialTexts) {
+          setTranslatedLines(partialTexts);
           setTranslateSubProgress({ done, total });
+          if (provider) {
+            setTranslateMeta({
+              count: done,
+              partial: true,
+              provider,
+              skipped: false,
+            });
+          }
         }
       },
     })
       .then((result) => {
         if (controller.signal.aborted) return;
+        translatedLinesCacheRef.current.set(cacheKey, {
+          translatedTexts: result.translatedTexts,
+          translatedCount: result.translatedCount,
+          partial: result.partial,
+          provider: result.provider,
+          skipped: result.skippedAlreadyTarget,
+        });
         if (result.skippedAlreadyTarget) {
-          setTranslatedVtt('');
-          setTranslateSubStatus('Phụ đề gốc đã là Tiếng Việt');
-        } else if (result.partial) {
-          setTranslatedVtt(result.vtt);
-          setTranslateSubStatus(
-            `Google Dịch (${targetLang === 'en' ? 'EN' : 'VI'}${
-              bilingual ? ' · Song ngữ' : ''
-            }): đã dịch ${result.translatedCount} câu (tạm dừng do giới hạn Google · 0 B Vercel)`
-          );
+          setTranslatedLines(null);
+          setTranslateMeta({
+            count: 0,
+            partial: false,
+            provider: result.provider,
+            skipped: true,
+          });
         } else {
-          setTranslatedVtt(result.vtt);
-          setTranslateSubStatus(
-            `Google Dịch (${targetLang === 'en' ? 'EN' : 'VI'}${
-              bilingual ? ' · Song ngữ' : ''
-            }): ${result.translatedCount} câu (0 B Vercel)`
-          );
+          setTranslatedLines(result.translatedTexts);
+          setTranslateMeta({
+            count: result.translatedCount,
+            partial: result.partial,
+            provider: result.provider,
+            skipped: false,
+          });
         }
       })
       .catch((err) => {
         if (controller.signal.aborted || (err as Error)?.name === 'AbortError') return;
-        setTranslatedVtt('');
-        setTranslateSubStatus(
-          err instanceof Error ? `Lỗi Google Dịch: ${err.message}` : 'Không dịch được phụ đề'
+        setTranslatedLines(null);
+        setTranslateMeta(null);
+        setTranslateError(
+          err instanceof Error ? err.message : 'Không dịch được phụ đề'
         );
       })
       .finally(() => {
@@ -654,7 +754,7 @@ export function VideoPlayer({
     return () => {
       controller.abort();
     };
-  }, [baseVtt, prefs.autoTranslateSub, prefs.translateSubTarget, prefs.bilingualSub]);
+  }, [baseVtt, prefs.autoTranslateSub, prefs.translateSubTarget]);
 
   // Rebuild shifted VTT blob URL whenever baseVtt / translatedVtt / offset changes
   useEffect(() => {
@@ -1730,8 +1830,9 @@ export function VideoPlayer({
                   type="button"
                   onClick={() => {
                     setBaseVtt('');
-                    setTranslatedVtt('');
-                    setTranslateSubStatus(null);
+                    setTranslatedLines(null);
+                    setTranslateMeta(null);
+                    setTranslateError(null);
                     setSubName('');
                     setSubOffsetSec(0);
                   }}
