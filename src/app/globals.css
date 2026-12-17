@@ -70,10 +70,14 @@ input[type='search']::-webkit-search-results-decoration {
 }
 
 video::cue {
-  font-size: var(--cue-font-size, 1.1rem);
-  color: #f8fafc;
-  background-color: rgba(13, 14, 18, 0.8);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  font-size: var(--cue-font-size, 18px);
+  font-family: var(--cue-font-family, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
+  color: var(--cue-color, #f8fafc);
+  background-color: var(--cue-bg, rgba(13, 14, 18, 0.8));
+  text-shadow: var(--cue-text-shadow, 0 2px 4px #000000);
+  font-weight: var(--cue-font-weight, 400);
+  font-style: var(--cue-font-style, normal);
+  text-decoration: var(--cue-text-decoration, none);
   line-height: 1.4;
 }
 

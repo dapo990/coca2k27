@@ -1,13 +1,14 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.15 (Admin Account Refresh & Adjacent Approval Badge + Browser-Direct Google Live Subtitle Translation) committed & pushed to `origin/main` (`npm test` 66/66 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified Admin `Tài khoản` `Làm mới` button & `Đã duyệt` badge `6px` from `Tạm khóa` with `ui_check_user` cleanup, and verified Phim4K Oppenheimer Google Dịch `POST` auto-translation of `2,806` cues to English + `Song ngữ` bilingual mode + abort/revert to `vi` at `0 B` Vercel; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
+- **Status**: v2.16 (Full Subtitle Appearance Customization) committed & pushed to `origin/main` (`npm test` 67/67 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified all 8 subtitle style controls — `32px`, `serif`, `#facc15`, `#450a0a` at `60%` opacity, `thick` `#3b82f6` border, Bold, Italic, Underline — applied live to preview & `<video>::cue` CSS vars with zero HLS reload, rendered on live VTT cue, persisted across reload, and reset cleanly via `Mặc định`; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
-  - `npm test` -> `66/66` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `67/67` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
+  - `src/lib/subtitleStyle.ts`, `src/app/globals.css`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Persisted `PlayerPrefs.subtitleStyle` (`12–44px` size, 6 fonts, text color + swatches, background color + `0–100%` opacity, `none`/`shadow`/`thin`/`thick` border + edge color, `B`/`I`/`U`), live preview + reset panel (`Kiểu chữ`), and 8 CSS custom properties bound to `video::cue`.
   - `src/lib/subtitleTranslate.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Browser-direct Google Translate (`POST https://translate.googleapis.com/translate_a/single`, `<= 70` cues / `<= 4200` chars per batch, sequential `350ms` pacing, retry/backoff, `onPartialVtt` progressive VTT updates, Vietnamese detection skip, bilingual mode, `0 B` Vercel), enabled by default (`autoTranslateSub: true`, `translateSubTarget: 'vi'`).
   - `src/app/api/proxy/hls/route.ts`, `src/lib/downloader.ts`, `src/components/{VideoPlayer,DownloadButton,BatchDownloadPanel}.tsx` — Zero-Vercel iOS Safari & Downloader Worker routing (`/api/proxy/hls` rewrites `proxySegments=1` segments to `SiteSettings.segmentProxyUrl` Worker; Safari native HLS routes directly via Worker or clean Embed; `downloadHlsEpisode` strips disguised PNG TS headers client-side and falls back to Worker).
   - `src/lib/server/loginAudit.ts`, `src/app/api/auth/{login,me}/route.ts`, `src/app/api/admin/users/route.ts`, `src/components/AdminUsersDrawer.tsx` — Per-account login IP, OS/browser device parser, & Vercel city/country audit (`phimgop:user:logins:<userId>`, capped at 10 newest entries, deduplicated by IP+device, 15-min throttled `/api/auth/me` session capture, Admin-only display inside user cards and Admin profile tab, and cascade cleanup via `deleteUserLoginHistory`).
@@ -45,11 +46,21 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Note: `Google Dịch` translates `.vtt`/`.srt` subtitle tracks in-browser at `0 B` Vercel; OS/Chrome audio-to-text Live Translate remains a browser setting websites cannot toggle.
+  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Users can open `Phụ đề` -> `Kiểu chữ` on any HLS stream to customize size, font, color, background/opacity, border/outline, bold, italic, and underline (synced per account).
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.16 Full Subtitle Appearance Customization (Commit & Push)
+- **Files Touched**:
+  - `src/lib/types.ts`, `src/lib/sources/defaults.ts`: Added `SubtitleFontKey`, `SubtitleEdgeStyle`, `SubtitleStylePrefs`, and `PlayerPrefs.subtitleStyle` initialized to `DEFAULT_SUBTITLE_STYLE`.
+  - `src/lib/subtitleStyle.ts`: Created `SUBTITLE_FONT_OPTIONS` (6 fonts), `DEFAULT_SUBTITLE_STYLE`, `hexToRgba`, `buildSubtitleTextShadow` (`none`/`shadow`/`thin`/`thick`), `normalizeSubtitleStyle`, `buildSubtitleCueCssVars`, and `buildSubtitlePreviewCss`.
+  - `src/app/globals.css`: Bound `video::cue` to all 8 `--cue-*` CSS custom properties (`font-size`, `font-family`, `color`, `background-color`, `text-shadow`, `font-weight`, `font-style`, `text-decoration`).
+  - `src/components/VideoPlayer.tsx`: Replaced static 3-size selector with `[data-subtitle-style-toggle="true"]` (`Kiểu chữ`) panel featuring live preview, `Mặc định` reset, `12–44px` slider + presets, font `<select>`, `B`/`I`/`U` toggles, text color picker/swatches, background color + `0–100%` opacity slider, and border style + edge color controls, synced via `updatePrefs` without triggering HLS reload.
+  - `tests/v13-features.test.ts`: Added unit tests covering `hexToRgba`, `buildSubtitleTextShadow`, `normalizeSubtitleStyle`, and `buildSubtitleCueCssVars` (`67` total tests).
+- **Why / Root Cause**: User requested complete control over subtitle appearance (size, font, text color, background, border/outline, italic, bold, underline) beyond the previous 3 fixed sizes.
+- **Verification**: `npm test` (`67/67` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000` (Phim4K Oppenheimer): applied `32px` + `serif` + `#facc15` + `#450a0a` (`60%`) + `thick` `#3b82f6` + `B`/`I`/`U`, verified live preview & `<video>` CSS variables without video stall, confirmed live cue rendered on playback, confirmed persistence across reload, and reset cleanly to defaults via `Mặc định`.
 
 ### 2026-12-17 — v2.15 Admin Refresh + Adjacent Approval Badge & Google Live Subtitle Translation (Commit & Push)
 - **Files Touched**:

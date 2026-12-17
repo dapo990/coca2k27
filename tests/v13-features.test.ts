@@ -19,6 +19,13 @@ import {
   serializeVttCues,
   translateVttWithGoogle,
 } from '../src/lib/subtitleTranslate';
+import {
+  DEFAULT_SUBTITLE_STYLE,
+  buildSubtitleCueCssVars,
+  buildSubtitleTextShadow,
+  hexToRgba,
+  normalizeSubtitleStyle,
+} from '../src/lib/subtitleStyle';
 import type { WatchHistoryEntry } from '../src/lib/types';
 
 test('normalizeEpisodeWatchKey unifies numeric episode labels across sources', () => {
@@ -258,4 +265,60 @@ test('translateVttWithGoogle emits progressive partial VTT and retains partial r
   assert.equal(result.translatedCount, 70);
   assert.equal(result.vtt.includes('Dịch: Line number 69'), true);
   assert.equal(result.vtt.includes('Line number 70'), true);
+});
+
+test('subtitleStyle normalizes clamping, colors, borders, and generates video::cue CSS variables', () => {
+  assert.equal(hexToRgba('#450A0A', 60), 'rgba(69, 10, 10, 0.6)');
+  assert.equal(hexToRgba('#fff', 0), 'transparent');
+  assert.equal(buildSubtitleTextShadow('none', '#000000'), 'none');
+  assert.equal(buildSubtitleTextShadow('shadow', '#123456'), '0 2px 4px #123456');
+  assert.equal(buildSubtitleTextShadow('thin', '#000').split(',').length, 8);
+  assert.equal(buildSubtitleTextShadow('thick', '#000').split(',').length, 13);
+
+  const normalized = normalizeSubtitleStyle({
+    fontSizePx: 99,
+    fontFamily: 'serif',
+    color: '#FACC15',
+    backgroundColor: 'invalid-color',
+    backgroundOpacity: -20,
+    edgeStyle: 'thick',
+    edgeColor: '#ABC',
+    bold: true,
+    italic: true,
+    underline: true,
+  });
+
+  assert.equal(normalized.fontSizePx, 44);
+  assert.equal(normalized.fontFamily, 'serif');
+  assert.equal(normalized.color, '#facc15');
+  assert.equal(normalized.backgroundColor, DEFAULT_SUBTITLE_STYLE.backgroundColor);
+  assert.equal(normalized.backgroundOpacity, 0);
+  assert.equal(normalized.edgeStyle, 'thick');
+  assert.equal(normalized.edgeColor, '#aabbcc');
+  assert.equal(normalized.bold, true);
+  assert.equal(normalized.italic, true);
+  assert.equal(normalized.underline, true);
+
+  const vars = buildSubtitleCueCssVars(
+    normalizeSubtitleStyle({
+      fontSizePx: 28,
+      fontFamily: 'mono',
+      color: '#facc15',
+      backgroundColor: '#450a0a',
+      backgroundOpacity: 60,
+      edgeStyle: 'thin',
+      edgeColor: '#000000',
+      bold: true,
+      italic: true,
+      underline: true,
+    })
+  );
+  assert.equal(vars['--cue-font-size'], '28px');
+  assert.equal(vars['--cue-font-family'].includes('Courier New'), true);
+  assert.equal(vars['--cue-color'], '#facc15');
+  assert.equal(vars['--cue-bg'], 'rgba(69, 10, 10, 0.6)');
+  assert.equal(vars['--cue-text-shadow'].includes('-1px -1px 0 #000000'), true);
+  assert.equal(vars['--cue-font-weight'], '700');
+  assert.equal(vars['--cue-font-style'], 'italic');
+  assert.equal(vars['--cue-text-decoration'], 'underline');
 });

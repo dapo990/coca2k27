@@ -180,6 +180,23 @@ export interface FavoriteEntry {
   addedAt: number;
 }
 
+export type SubtitleFontKey = 'sans' | 'arial' | 'tahoma' | 'serif' | 'mono' | 'verdana';
+
+export type SubtitleEdgeStyle = 'none' | 'shadow' | 'thin' | 'thick';
+
+export interface SubtitleStylePrefs {
+  fontSizePx: number;
+  fontFamily: SubtitleFontKey;
+  color: string;
+  backgroundColor: string;
+  backgroundOpacity: number;
+  edgeStyle: SubtitleEdgeStyle;
+  edgeColor: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+}
+
 export interface PlayerPrefs {
   stripAds: boolean;
   proxyHls: boolean;
@@ -187,6 +204,7 @@ export interface PlayerPrefs {
   autoTranslateSub?: boolean;
   translateSubTarget?: 'vi' | 'en';
   bilingualSub?: boolean;
+  subtitleStyle?: SubtitleStylePrefs;
   autoNext: boolean;
   playbackRate: number;
   volume: number;

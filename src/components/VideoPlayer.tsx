@@ -30,6 +30,13 @@ import {
   normalizeWorkerSegmentBase,
 } from '@/lib/hlsTransport';
 import { shiftVttTimestamps, srtToVtt } from '@/lib/subtitles';
+import {
+  DEFAULT_SUBTITLE_STYLE,
+  SUBTITLE_FONT_OPTIONS,
+  buildSubtitleCueCssVars,
+  buildSubtitlePreviewCss,
+  normalizeSubtitleStyle,
+} from '@/lib/subtitleStyle';
 import { translateVttWithGoogle } from '@/lib/subtitleTranslate';
 import {
   parseClockToSeconds,
@@ -37,7 +44,12 @@ import {
   shouldTriggerOutroSkip,
 } from '@/lib/watchUtils';
 import { useStore } from './StoreProvider';
-import type { EpisodeItem } from '@/lib/types';
+import type {
+  EpisodeItem,
+  SubtitleEdgeStyle,
+  SubtitleFontKey,
+  SubtitleStylePrefs,
+} from '@/lib/types';
 
 interface VideoPlayerProps {
   episode: EpisodeItem | null;
@@ -175,8 +187,14 @@ export function VideoPlayer({
   const [translateSubStatus, setTranslateSubStatus] = useState<string | null>(null);
   const [subOffsetSec, setSubOffsetSec] = useState<number>(0);
   const [subEnabled, setSubEnabled] = useState<boolean>(true);
-  const [subSize, setSubSize] = useState<'0.9rem' | '1.1rem' | '1.35rem'>('1.1rem');
+  const [showSubStylePanel, setShowSubStylePanel] = useState<boolean>(false);
   const [vttBlobUrl, setVttBlobUrl] = useState<string | null>(null);
+  const subtitleStyle = normalizeSubtitleStyle(prefs.subtitleStyle);
+  const updateSubtitleStyle = (patch: Partial<SubtitleStylePrefs>) => {
+    updatePrefs({
+      subtitleStyle: normalizeSubtitleStyle({ ...subtitleStyle, ...patch }),
+    });
+  };
 
   const activeM3u8 = episode?.linkM3u8 || resolvedM3u8;
   const hasM3u8 = Boolean(activeM3u8);
@@ -976,7 +994,7 @@ export function VideoPlayer({
               ref={videoRef}
               controls
               playsInline
-              style={{ ['--cue-font-size' as string]: subSize }}
+              style={buildSubtitleCueCssVars(subtitleStyle) as React.CSSProperties}
               onTimeUpdate={handleTimeUpdate}
               onPause={handlePauseOrSeek}
               onSeeked={handlePauseOrSeek}
@@ -1577,150 +1595,435 @@ export function VideoPlayer({
 
       {/* External Subtitle Bar (.srt / .vtt) */}
       {mode === 'hls' && showSubBar && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cinema-border bg-cinema-surface px-3.5 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              ref={subInputRef}
-              type="file"
-              accept=".srt,.vtt,text/vtt,application/x-subrip"
-              onChange={handleSubtitleFile}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => subInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-cinema-gold px-3 py-1.5 font-bold text-cinema-bg hover:bg-cinema-goldHover"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Nạp .srt / .vtt</span>
-            </button>
+        <div className="space-y-3 rounded-xl border border-cinema-border bg-cinema-surface px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={subInputRef}
+                type="file"
+                accept=".srt,.vtt,text/vtt,application/x-subrip"
+                onChange={handleSubtitleFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => subInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cinema-gold px-3 py-1.5 font-bold text-cinema-bg hover:bg-cinema-goldHover"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Nạp .srt / .vtt</span>
+              </button>
 
-            {baseVtt ? (
-              <>
-                <span className="max-w-[180px] truncate font-mono text-cinema-text">
-                  {subName}
+              <button
+                type="button"
+                data-subtitle-style-toggle="true"
+                onClick={() => setShowSubStylePanel((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-medium ${
+                  showSubStylePanel
+                    ? 'border-cinema-gold bg-cinema-gold/15 text-cinema-gold'
+                    : 'border-cinema-border bg-cinema-bg text-cinema-text hover:border-cinema-gold'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Kiểu chữ</span>
+              </button>
+
+              {baseVtt ? (
+                <>
+                  <span className="max-w-[180px] truncate font-mono text-cinema-text">
+                    {subName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSubEnabled((v) => !v)}
+                    className={`rounded-lg border px-2.5 py-1 font-medium ${
+                      subEnabled
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                        : 'border-cinema-border text-cinema-muted'
+                    }`}
+                  >
+                    {subEnabled ? 'Đang bật' : 'Đang ẩn'}
+                  </button>
+                </>
+              ) : (
+                <span className="text-cinema-muted">
+                  Chọn file phụ đề `.srt` hoặc `.vtt` từ máy để hiển thị lên video.
                 </span>
+              )}
+            </div>
+
+            {baseVtt && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-bg px-2 py-1">
+                  <span className="text-cinema-muted">Độ trễ:</span>
+                  <button
+                    type="button"
+                    onClick={() => setSubOffsetSec((v) => Number((v - 0.5).toFixed(1)))}
+                    className="rounded px-1.5 py-0.5 font-mono hover:bg-cinema-elevated text-cinema-text"
+                  >
+                    -0.5s
+                  </button>
+                  <span className="min-w-[44px] text-center font-mono text-cinema-gold">
+                    {subOffsetSec > 0 ? `+${subOffsetSec.toFixed(1)}s` : `${subOffsetSec.toFixed(1)}s`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSubOffsetSec((v) => Number((v + 0.5).toFixed(1)))}
+                    className="rounded px-1.5 py-0.5 font-mono hover:bg-cinema-elevated text-cinema-text"
+                  >
+                    +0.5s
+                  </button>
+                  {subOffsetSec !== 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSubOffsetSec(0)}
+                      className="ml-1 text-[11px] text-cinema-muted hover:text-cinema-text"
+                    >
+                      0s
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  value={prefs.translateSubTarget === 'en' ? 'en' : 'vi'}
+                  onChange={(e) =>
+                    updatePrefs({
+                      autoTranslateSub: true,
+                      translateSubTarget: e.target.value as 'vi' | 'en',
+                    })
+                  }
+                  aria-label="Ngôn ngữ Google Dịch phụ đề"
+                  className="rounded-lg border border-cinema-border bg-cinema-bg px-2 py-1 text-xs text-cinema-text focus:outline-none"
+                >
+                  <option value="vi">Google Dịch → Tiếng Việt</option>
+                  <option value="en">Google Dịch → English</option>
+                </select>
+
                 <button
                   type="button"
-                  onClick={() => setSubEnabled((v) => !v)}
+                  data-bilingual-sub-btn="true"
+                  onClick={() =>
+                    updatePrefs({
+                      autoTranslateSub: true,
+                      bilingualSub: !prefs.bilingualSub,
+                    })
+                  }
                   className={`rounded-lg border px-2.5 py-1 font-medium ${
-                    subEnabled
-                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
-                      : 'border-cinema-border text-cinema-muted'
+                    prefs.bilingualSub
+                      ? 'border-cinema-gold/60 bg-cinema-gold/15 text-cinema-gold'
+                      : 'border-cinema-border text-cinema-muted hover:text-cinema-text'
                   }`}
                 >
-                  {subEnabled ? 'Đang bật' : 'Đang ẩn'}
+                  {prefs.bilingualSub ? 'Song ngữ: Bật' : 'Song ngữ'}
                 </button>
-              </>
-            ) : (
-              <span className="text-cinema-muted">
-                Chọn file phụ đề `.srt` hoặc `.vtt` từ máy để hiển thị lên video.
-              </span>
+
+                {translateSubStatus && (
+                  <span
+                    data-google-translate-status="true"
+                    className="text-[11px] font-medium text-emerald-400"
+                  >
+                    {translateSubStatus}
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBaseVtt('');
+                    setTranslatedVtt('');
+                    setTranslateSubStatus(null);
+                    setSubName('');
+                    setSubOffsetSec(0);
+                  }}
+                  aria-label="Xóa phụ đề"
+                  className="inline-flex items-center gap-1 rounded-lg border border-cinema-crimson/40 bg-cinema-crimson/10 px-2 py-1 text-cinema-crimson hover:bg-cinema-crimson/20"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Xóa</span>
+                </button>
+              </div>
             )}
           </div>
 
-          {baseVtt && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-bg px-2 py-1">
-                <span className="text-cinema-muted">Độ trễ:</span>
-                <button
-                  type="button"
-                  onClick={() => setSubOffsetSec((v) => Number((v - 0.5).toFixed(1)))}
-                  className="rounded px-1.5 py-0.5 font-mono hover:bg-cinema-elevated text-cinema-text"
-                >
-                  -0.5s
-                </button>
-                <span className="min-w-[44px] text-center font-mono text-cinema-gold">
-                  {subOffsetSec > 0 ? `+${subOffsetSec.toFixed(1)}s` : `${subOffsetSec.toFixed(1)}s`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSubOffsetSec((v) => Number((v + 0.5).toFixed(1)))}
-                  className="rounded px-1.5 py-0.5 font-mono hover:bg-cinema-elevated text-cinema-text"
-                >
-                  +0.5s
-                </button>
-                {subOffsetSec !== 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSubOffsetSec(0)}
-                    className="ml-1 text-[11px] text-cinema-muted hover:text-cinema-text"
+          {showSubStylePanel && (
+            <div
+              data-subtitle-style-panel="true"
+              className="space-y-3 border-t border-cinema-border/80 pt-3"
+            >
+              {/* Live preview strip */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cinema-border/70 bg-gradient-to-b from-slate-900 via-black to-slate-950 px-3 py-3">
+                <div className="flex min-w-0 flex-1 items-center justify-center">
+                  <span
+                    data-subtitle-style-preview="true"
+                    style={buildSubtitlePreviewCss(subtitleStyle)}
+                    className="inline-block rounded px-2 py-0.5 text-center leading-snug"
                   >
-                    0s
-                  </button>
-                )}
+                    Phụ đề mẫu · Subtitle preview
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-subtitle-style-reset="true"
+                  onClick={() => updatePrefs({ subtitleStyle: DEFAULT_SUBTITLE_STYLE })}
+                  className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-bg px-2.5 py-1 text-[11px] text-cinema-muted hover:border-cinema-gold hover:text-cinema-text"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Mặc định</span>
+                </button>
               </div>
 
-              <select
-                value={subSize}
-                onChange={(e) =>
-                  setSubSize(e.target.value as '0.9rem' | '1.1rem' | '1.35rem')
-                }
-                aria-label="Cỡ chữ phụ đề"
-                className="rounded-lg border border-cinema-border bg-cinema-bg px-2 py-1 text-xs text-cinema-text focus:outline-none"
-              >
-                <option value="0.9rem">Cỡ nhỏ</option>
-                <option value="1.1rem">Cỡ vừa</option>
-                <option value="1.35rem">Cỡ lớn</option>
-              </select>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {/* Độ lớn */}
+                <div className="space-y-1.5 rounded-lg border border-cinema-border/70 bg-cinema-bg/60 p-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-cinema-muted">Độ lớn</span>
+                    <span className="font-mono font-semibold text-cinema-gold">
+                      {subtitleStyle.fontSizePx}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={12}
+                    max={44}
+                    step={1}
+                    value={subtitleStyle.fontSizePx}
+                    onChange={(e) =>
+                      updateSubtitleStyle({ fontSizePx: Number(e.target.value) })
+                    }
+                    aria-label="Độ lớn phụ đề"
+                    className="w-full accent-cinema-gold"
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {[15, 18, 24, 32].map((px) => (
+                      <button
+                        key={px}
+                        type="button"
+                        onClick={() => updateSubtitleStyle({ fontSizePx: px })}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[11px] ${
+                          subtitleStyle.fontSizePx === px
+                            ? 'border-cinema-gold bg-cinema-gold text-cinema-bg font-bold'
+                            : 'border-cinema-border text-cinema-muted hover:text-cinema-text'
+                        }`}
+                      >
+                        {px}px
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-              <select
-                value={prefs.translateSubTarget === 'en' ? 'en' : 'vi'}
-                onChange={(e) =>
-                  updatePrefs({
-                    autoTranslateSub: true,
-                    translateSubTarget: e.target.value as 'vi' | 'en',
-                  })
-                }
-                aria-label="Ngôn ngữ Google Dịch phụ đề"
-                className="rounded-lg border border-cinema-border bg-cinema-bg px-2 py-1 text-xs text-cinema-text focus:outline-none"
-              >
-                <option value="vi">Google Dịch → Tiếng Việt</option>
-                <option value="en">Google Dịch → English</option>
-              </select>
+                {/* Font chữ & Định dạng (B / I / U) */}
+                <div className="space-y-2 rounded-lg border border-cinema-border/70 bg-cinema-bg/60 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-cinema-muted">Font</span>
+                    <select
+                      value={subtitleStyle.fontFamily}
+                      onChange={(e) =>
+                        updateSubtitleStyle({
+                          fontFamily: e.target.value as SubtitleFontKey,
+                        })
+                      }
+                      aria-label="Font chữ phụ đề"
+                      className="min-w-0 flex-1 rounded-lg border border-cinema-border bg-cinema-surface px-2 py-1 text-xs text-cinema-text focus:outline-none"
+                    >
+                      {SUBTITLE_FONT_OPTIONS.map((opt) => (
+                        <option key={opt.key} value={opt.key}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <button
-                type="button"
-                data-bilingual-sub-btn="true"
-                onClick={() =>
-                  updatePrefs({
-                    autoTranslateSub: true,
-                    bilingualSub: !prefs.bilingualSub,
-                  })
-                }
-                className={`rounded-lg border px-2.5 py-1 font-medium ${
-                  prefs.bilingualSub
-                    ? 'border-cinema-gold/60 bg-cinema-gold/15 text-cinema-gold'
-                    : 'border-cinema-border text-cinema-muted hover:text-cinema-text'
-                }`}
-              >
-                {prefs.bilingualSub ? 'Song ngữ: Bật' : 'Song ngữ'}
-              </button>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-cinema-muted">Kiểu chữ</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-sub-bold-btn="true"
+                        aria-pressed={subtitleStyle.bold}
+                        aria-label="In đậm phụ đề"
+                        onClick={() =>
+                          updateSubtitleStyle({ bold: !subtitleStyle.bold })
+                        }
+                        className={`min-w-[34px] rounded-lg border px-2 py-1 font-bold ${
+                          subtitleStyle.bold
+                            ? 'border-cinema-gold bg-cinema-gold text-cinema-bg'
+                            : 'border-cinema-border bg-cinema-surface text-cinema-text'
+                        }`}
+                      >
+                        B
+                      </button>
+                      <button
+                        type="button"
+                        data-sub-italic-btn="true"
+                        aria-pressed={subtitleStyle.italic}
+                        aria-label="In nghiêng phụ đề"
+                        onClick={() =>
+                          updateSubtitleStyle({ italic: !subtitleStyle.italic })
+                        }
+                        className={`min-w-[34px] rounded-lg border px-2 py-1 italic font-serif ${
+                          subtitleStyle.italic
+                            ? 'border-cinema-gold bg-cinema-gold text-cinema-bg'
+                            : 'border-cinema-border bg-cinema-surface text-cinema-text'
+                        }`}
+                      >
+                        I
+                      </button>
+                      <button
+                        type="button"
+                        data-sub-underline-btn="true"
+                        aria-pressed={subtitleStyle.underline}
+                        aria-label="Gạch chân phụ đề"
+                        onClick={() =>
+                          updateSubtitleStyle({ underline: !subtitleStyle.underline })
+                        }
+                        className={`min-w-[34px] rounded-lg border px-2 py-1 underline ${
+                          subtitleStyle.underline
+                            ? 'border-cinema-gold bg-cinema-gold text-cinema-bg'
+                            : 'border-cinema-border bg-cinema-surface text-cinema-text'
+                        }`}
+                      >
+                        U
+                      </button>
+                    </div>
+                  </div>
+                </div>
 
-              {translateSubStatus && (
-                <span
-                  data-google-translate-status="true"
-                  className="text-[11px] font-medium text-emerald-400"
-                >
-                  {translateSubStatus}
-                </span>
-              )}
+                {/* Màu chữ */}
+                <div className="space-y-2 rounded-lg border border-cinema-border/70 bg-cinema-bg/60 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-cinema-muted">Màu chữ</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={subtitleStyle.color}
+                        onChange={(e) => updateSubtitleStyle({ color: e.target.value })}
+                        aria-label="Màu chữ phụ đề"
+                        className="h-6 w-8 cursor-pointer rounded border border-cinema-border bg-transparent p-0"
+                      />
+                      <span className="font-mono text-[11px] text-cinema-text">
+                        {subtitleStyle.color}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['#f8fafc', '#facc15', '#38bdf8', '#4ade80', '#f472b6', '#fb923c'].map(
+                      (hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => updateSubtitleStyle({ color: hex })}
+                          aria-label={`Chọn màu chữ ${hex}`}
+                          style={{ backgroundColor: hex }}
+                          className={`h-5 w-5 rounded-full border ${
+                            subtitleStyle.color === hex
+                              ? 'ring-2 ring-cinema-gold border-white'
+                              : 'border-white/30'
+                          }`}
+                        />
+                      )
+                    )}
+                  </div>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setBaseVtt('');
-                  setTranslatedVtt('');
-                  setTranslateSubStatus(null);
-                  setSubName('');
-                  setSubOffsetSec(0);
-                }}
-                aria-label="Xóa phụ đề"
-                className="inline-flex items-center gap-1 rounded-lg border border-cinema-crimson/40 bg-cinema-crimson/10 px-2 py-1 text-cinema-crimson hover:bg-cinema-crimson/20"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>Xóa</span>
-              </button>
+                {/* Màu nền & Độ mờ nền */}
+                <div className="space-y-1.5 rounded-lg border border-cinema-border/70 bg-cinema-bg/60 p-2.5 sm:col-span-2 lg:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-cinema-muted">Nền chữ</span>
+                      <input
+                        type="color"
+                        value={subtitleStyle.backgroundColor}
+                        onChange={(e) =>
+                          updateSubtitleStyle({ backgroundColor: e.target.value })
+                        }
+                        aria-label="Màu nền phụ đề"
+                        className="h-6 w-8 cursor-pointer rounded border border-cinema-border bg-transparent p-0"
+                      />
+                      {['#0d0e12', '#1e293b', '#450a0a', '#ffffff'].map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => updateSubtitleStyle({ backgroundColor: hex })}
+                          aria-label={`Chọn màu nền ${hex}`}
+                          style={{ backgroundColor: hex }}
+                          className={`h-5 w-5 rounded-full border ${
+                            subtitleStyle.backgroundColor === hex
+                              ? 'ring-2 ring-cinema-gold border-white'
+                              : 'border-white/30'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span className="font-mono text-[11px] text-cinema-gold">
+                      Độ mờ nền: {subtitleStyle.backgroundOpacity}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={subtitleStyle.backgroundOpacity}
+                    onChange={(e) =>
+                      updateSubtitleStyle({ backgroundOpacity: Number(e.target.value) })
+                    }
+                    aria-label="Độ mờ nền phụ đề"
+                    className="w-full accent-cinema-gold"
+                  />
+                </div>
+
+                {/* Viền chữ & Màu viền */}
+                <div className="space-y-2 rounded-lg border border-cinema-border/70 bg-cinema-bg/60 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-cinema-muted">Viền chữ</span>
+                    <select
+                      value={subtitleStyle.edgeStyle}
+                      onChange={(e) =>
+                        updateSubtitleStyle({
+                          edgeStyle: e.target.value as SubtitleEdgeStyle,
+                        })
+                      }
+                      aria-label="Kiểu viền phụ đề"
+                      className="min-w-0 flex-1 rounded-lg border border-cinema-border bg-cinema-surface px-2 py-1 text-xs text-cinema-text focus:outline-none"
+                    >
+                      <option value="none">Không viền</option>
+                      <option value="shadow">Đổ bóng</option>
+                      <option value="thin">Viền mỏng</option>
+                      <option value="thick">Viền đậm</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={subtitleStyle.edgeColor}
+                        onChange={(e) =>
+                          updateSubtitleStyle({ edgeColor: e.target.value })
+                        }
+                        aria-label="Màu viền phụ đề"
+                        className="h-6 w-8 cursor-pointer rounded border border-cinema-border bg-transparent p-0"
+                      />
+                      <span className="text-[11px] text-cinema-muted">Màu viền</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {['#000000', '#ffffff', '#facc15', '#ef4444', '#3b82f6'].map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => updateSubtitleStyle({ edgeColor: hex })}
+                          aria-label={`Chọn màu viền ${hex}`}
+                          style={{ backgroundColor: hex }}
+                          className={`h-5 w-5 rounded-full border ${
+                            subtitleStyle.edgeColor === hex
+                              ? 'ring-2 ring-cinema-gold border-white'
+                              : 'border-white/30'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>

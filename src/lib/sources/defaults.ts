@@ -1,3 +1,4 @@
+import { DEFAULT_SUBTITLE_STYLE } from '../subtitleStyle';
 import type { PlayerPrefs, SourceConfig, UserPlaylist } from '../types';
 
 export const DEFAULT_SOURCES: SourceConfig[] = [
@@ -52,6 +53,7 @@ export const DEFAULT_PLAYER_PREFS: PlayerPrefs = {
   autoTranslateSub: true,
   translateSubTarget: 'vi',
   bilingualSub: false,
+  subtitleStyle: DEFAULT_SUBTITLE_STYLE,
   autoNext: true,
   playbackRate: 1,
   volume: 1,
