@@ -1469,7 +1469,7 @@ export function AdminUsersDrawer() {
                     Số liệu tổng hợp chính thức từ tài khoản Vercel của bạn:
                   </p>
                   <a
-                    href="https://vercel.com/~/usage"
+                    href="https://vercel.com/ak-1748/~/usage"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 rounded-lg border border-cinema-gold/40 bg-cinema-gold/10 px-2.5 py-1.5 text-[11px] font-bold text-cinema-gold hover:bg-cinema-gold hover:text-cinema-bg transition-colors"

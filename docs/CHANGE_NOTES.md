@@ -50,6 +50,12 @@
 
 ## Chronological Change Log
 
+### 2026-12-17 — v2.13b Fix Vercel Usage Dashboard Team URL (Commit & Push)
+- **Files Touched**:
+  - `src/components/AdminUsersDrawer.tsx`: Updated Vercel Usage link from `https://vercel.com/~/usage` to `https://vercel.com/ak-1748/~/usage`.
+- **Why / Root Cause**: `vercel.com/~/usage` returns HTTP `404` when a team scope (`ak-1748`) is required.
+- **Verification**: `npm test` (`63/63` pass) and `npm run build` (exit 0).
+
 ### 2026-12-17 — v2.13 Admin `Mạng & Vercel` Internet Speed & Vercel Traffic Monitor (Commit & Push)
 - **Files Touched**:
   - `src/lib/types.ts`, `src/lib/server/{db,trafficMetrics}.ts`: Added `VercelTrafficMetrics`, `kvIncrementFields` (`HINCRBY` on Upstash Redis / queued file increment), `kvGetHashNumbers`, `getCurrentMetricsMonth`, `formatBytes`, `recordVercelTraffic`, `getMonthlyVercelTraffic`, and `resetMonthlyVercelTraffic`.
