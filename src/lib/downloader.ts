@@ -1,5 +1,7 @@
 import { Transmuxer } from 'mux.js/lib/mp4/transmuxer';
 import { parseVariantPlaylist, type HlsSegment } from './hls';
+import { normalizeWorkerSegmentBase } from './hlsTransport';
+import { stripDisguisedTsHeader } from './tsStrip';
 
 export interface DownloadProgress {
   phase: 'playlist' | 'downloading' | 'remuxing' | 'done';
@@ -14,6 +16,7 @@ export interface DownloadEpisodeOptions {
   m3u8Url: string;
   fileNameBase: string;
   stripAds?: boolean;
+  segmentProxyUrl?: string;
   signal?: AbortSignal;
   onProgress?: (progress: DownloadProgress) => void;
 }
@@ -37,9 +40,16 @@ async function fetchManifestText(url: string, stripAds: boolean, signal?: AbortS
   return { text, finalUrl: url };
 }
 
-async function fetchBinaryWithProxyFallback(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-  // If URL is already proxied via /api/proxy/..., fetch directly
-  if (url.startsWith('/api/proxy/')) {
+async function fetchBinaryWithProxyFallback(
+  url: string,
+  signal?: AbortSignal,
+  segmentProxyBase = '/api/proxy/segment'
+): Promise<ArrayBuffer> {
+  // If URL is already routed via our local proxy or external Worker, fetch directly
+  if (
+    url.startsWith('/api/proxy/') ||
+    (segmentProxyBase !== '/api/proxy/segment' && url.startsWith(segmentProxyBase))
+  ) {
     const res = await fetch(url, { signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.arrayBuffer();
@@ -48,13 +58,25 @@ async function fetchBinaryWithProxyFallback(url: string, signal?: AbortSignal): 
   try {
     const direct = await fetch(url, { signal });
     if (direct.ok) {
-      return await direct.arrayBuffer();
+      const rawBuf = await direct.arrayBuffer();
+      const { data: cleanBytes, strippedBytes } = stripDisguisedTsHeader(
+        new Uint8Array(rawBuf)
+      );
+      if (strippedBytes > 0) {
+        return cleanBytes.buffer.slice(
+          cleanBytes.byteOffset,
+          cleanBytes.byteOffset + cleanBytes.byteLength
+        ) as ArrayBuffer;
+      }
+      return rawBuf;
     }
   } catch (err) {
     if (signal?.aborted) throw err;
   }
 
-  const proxied = await fetch(`/api/proxy/segment?url=${encodeURIComponent(url)}`, { signal });
+  const proxied = await fetch(`${segmentProxyBase}?url=${encodeURIComponent(url)}`, {
+    signal,
+  });
   if (!proxied.ok) {
     throw new Error(`Lỗi tải phân đoạn (${proxied.status})`);
   }
@@ -80,7 +102,8 @@ async function decryptSegmentIfNeeded(
   segment: HlsSegment,
   seqIndex: number,
   keyCache: Map<string, CryptoKey>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  segmentProxyBase = '/api/proxy/segment'
 ): Promise<Uint8Array> {
   if (!segment.key || segment.key.method !== 'AES-128' || !segment.key.uri) {
     return new Uint8Array(buffer);
@@ -88,7 +111,11 @@ async function decryptSegmentIfNeeded(
 
   let cryptoKey = keyCache.get(segment.key.uri);
   if (!cryptoKey) {
-    const keyBuf = await fetchBinaryWithProxyFallback(segment.key.uri, signal);
+    const keyBuf = await fetchBinaryWithProxyFallback(
+      segment.key.uri,
+      signal,
+      segmentProxyBase
+    );
     cryptoKey = await crypto.subtle.importKey(
       'raw',
       keyBuf,
@@ -149,7 +176,15 @@ export async function downloadHlsEpisode(options: DownloadEpisodeOptions): Promi
   byteLength: number;
   format: 'mp4' | 'ts';
 }> {
-  const { m3u8Url, fileNameBase, stripAds = true, signal, onProgress } = options;
+  const {
+    m3u8Url,
+    fileNameBase,
+    stripAds = true,
+    segmentProxyUrl,
+    signal,
+    onProgress,
+  } = options;
+  const segmentProxyBase = normalizeWorkerSegmentBase(segmentProxyUrl) || '/api/proxy/segment';
 
   onProgress?.({
     phase: 'playlist',
@@ -201,8 +236,15 @@ export async function downloadHlsEpisode(options: DownloadEpisodeOptions): Promi
         targetUrl = u.searchParams.get('url') || targetUrl;
       }
 
-      const rawBuf = await fetchBinaryWithProxyFallback(targetUrl, signal);
-      const plainBytes = await decryptSegmentIfNeeded(rawBuf, seg, idx, keyCache, signal);
+      const rawBuf = await fetchBinaryWithProxyFallback(targetUrl, signal, segmentProxyBase);
+      const plainBytes = await decryptSegmentIfNeeded(
+        rawBuf,
+        seg,
+        idx,
+        keyCache,
+        signal,
+        segmentProxyBase
+      );
       results[idx] = plainBytes;
 
       completed++;

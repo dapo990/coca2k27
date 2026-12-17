@@ -3,6 +3,7 @@
 import React, { useRef, useState } from 'react';
 import { Check, Copy, Download, Loader2, X } from 'lucide-react';
 import { downloadHlsEpisode, type DownloadProgress } from '@/lib/downloader';
+import { useStore } from './StoreProvider';
 
 interface DownloadButtonProps {
   m3u8Url?: string;
@@ -23,6 +24,7 @@ export function DownloadButton({
   episodeName,
   stripAds,
 }: DownloadButtonProps) {
+  const { siteSettings } = useStore();
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
@@ -50,6 +52,7 @@ export function DownloadButton({
         m3u8Url,
         fileNameBase: `${movieTitle} - ${episodeName}`,
         stripAds,
+        segmentProxyUrl: siteSettings.segmentProxyUrl,
         signal: controller.signal,
         onProgress: (p) => setProgress(p),
       });

@@ -415,3 +415,35 @@ test('SmartHlsLoader loads external segments direct-first, strips PNG headers, a
     'https://phimgop-proxy.demo.workers.dev/segment?url=https%3A%2F%2Fblocked.cdn%2Fworker.ts'
   );
 });
+
+test('rewriteM3u8Manifest routes segments and keys to external Cloudflare Worker when configured', () => {
+  const variant = [
+    '#EXTM3U',
+    '#EXT-X-KEY:METHOD=AES-128,URI="enc.key"',
+    '#EXTINF:4.0,',
+    'part1.ts',
+    '#EXTINF:4.0,',
+    'part2.ts',
+  ].join('\n');
+
+  const rewritten = rewriteM3u8Manifest(variant, 'https://cdn.example.com/hls/index.m3u8', {
+    proxyBase: '/api/proxy/hls',
+    segmentProxyBase: 'https://dawn-frost.workers.dev/segment',
+    proxySegments: true,
+    stripAds: true,
+  });
+
+  assert.equal(rewritten.includes('/api/proxy/segment'), false);
+  assert.equal(
+    rewritten.includes(
+      'URI="https://dawn-frost.workers.dev/segment?url=https%3A%2F%2Fcdn.example.com%2Fhls%2Fenc.key"'
+    ),
+    true
+  );
+  assert.equal(
+    rewritten.includes(
+      'https://dawn-frost.workers.dev/segment?url=https%3A%2F%2Fcdn.example.com%2Fhls%2Fpart1.ts'
+    ),
+    true
+  );
+});

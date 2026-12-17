@@ -29,7 +29,7 @@ import {
   normalizeWorkerSegmentBase,
 } from '@/lib/hlsTransport';
 import { shiftVttTimestamps, srtToVtt } from '@/lib/subtitles';
-import { shouldTriggerOutroSkip } from '@/lib/watchUtils';
+import { resolveResumeSeconds, shouldTriggerOutroSkip } from '@/lib/watchUtils';
 import { useStore } from './StoreProvider';
 import type { EpisodeItem } from '@/lib/types';
 
@@ -37,6 +37,7 @@ interface VideoPlayerProps {
   episode: EpisodeItem | null;
   sourceName: string;
   initialTime?: number;
+  episodeSyncKey?: string;
   hasPrevEpisode?: boolean;
   hasNextEpisode: boolean;
   isWatched?: boolean;
@@ -48,6 +49,7 @@ interface VideoPlayerProps {
   onMarkWatched?: () => void;
   onToggleWatched?: () => void;
   onResolvedStream?: (m3u8Url: string | null) => void;
+  onLiveTimeChange?: (currentTime: number, duration: number) => void;
   onProgress: (currentTime: number, duration: number) => void;
   onPrevEpisode?: () => void;
   onNextEpisode: () => void;
@@ -70,6 +72,7 @@ export function VideoPlayer({
   episode,
   sourceName,
   initialTime = 0,
+  episodeSyncKey,
   hasPrevEpisode = false,
   hasNextEpisode,
   isWatched = false,
@@ -81,6 +84,7 @@ export function VideoPlayer({
   onMarkWatched,
   onToggleWatched,
   onResolvedStream,
+  onLiveTimeChange,
   onProgress,
   onPrevEpisode,
   onNextEpisode,
@@ -94,13 +98,27 @@ export function VideoPlayer({
   const watchedMarkedRef = useRef<boolean>(false);
   const outroTriggeredRef = useRef<boolean>(false);
 
-  // Refs prevent HLS re-initialization on progress/prefs updates (fixes pause flicker bug)
+  // Refs prevent HLS re-initialization on progress/prefs updates while keeping exact live position across streams
   const initialTimeRef = useRef<number>(initialTime);
+  const liveTimeRef = useRef<number>(initialTime);
   const introSecRef = useRef<number>(introSec);
   const prefsRef = useRef(prefs);
+  const onProgressRef = useRef(onProgress);
+  const onLiveTimeChangeRef = useRef(onLiveTimeChange);
+  const lastEpisodeSyncKeyRef = useRef<string | undefined>(episodeSyncKey);
+
+  if (lastEpisodeSyncKeyRef.current !== episodeSyncKey) {
+    lastEpisodeSyncKeyRef.current = episodeSyncKey;
+    liveTimeRef.current = initialTime || 0;
+  } else if (initialTime > liveTimeRef.current + 1) {
+    liveTimeRef.current = initialTime;
+  }
+
   initialTimeRef.current = initialTime;
   introSecRef.current = introSec;
   prefsRef.current = prefs;
+  onProgressRef.current = onProgress;
+  onLiveTimeChangeRef.current = onLiveTimeChange;
 
   const [mode, setMode] = useState<'hls' | 'embed'>('hls');
   const [segmentDelivery, setSegmentDelivery] = useState<
@@ -255,6 +273,30 @@ export function VideoPlayer({
     allowVercelProxyForEp,
   ]);
 
+  // Flush live playback position when leaving/hiding tab so cross-source reloads never lose recent seconds
+  useEffect(() => {
+    const flushCurrentProgress = () => {
+      const video = videoRef.current;
+      if (!video) return;
+      const t = Number.isFinite(video.currentTime) ? video.currentTime : liveTimeRef.current;
+      const d = Number.isFinite(video.duration) ? video.duration : 0;
+      if (t > 3 && d > 0) {
+        liveTimeRef.current = t;
+        onLiveTimeChangeRef.current?.(t, d);
+        onProgressRef.current(t, d);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushCurrentProgress();
+    };
+    window.addEventListener('pagehide', flushCurrentProgress);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushCurrentProgress);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
   // Sync playbackRate / volume / muted imperatively without re-initializing hls.js
   useEffect(() => {
     const video = videoRef.current;
@@ -295,21 +337,30 @@ export function VideoPlayer({
         : 'direct'
     );
 
+    const targetResume = resolveResumeSeconds(
+      Math.max(initialTimeRef.current, liveTimeRef.current)
+    );
     let appliedResume = false;
+    let metaSeekDone = false;
     const tryApplyInitialSeek = () => {
       if (appliedResume) return;
       appliedResume = true;
-      const resumeAt = initialTimeRef.current;
+      const resumeAt = resolveResumeSeconds(
+        Math.max(initialTimeRef.current, liveTimeRef.current),
+        video.duration
+      );
       const intro = introSecRef.current;
       const currentPrefs = prefsRef.current;
 
-      if (resumeAt > 10 && (!video.duration || resumeAt < video.duration * 0.95)) {
-        video.currentTime = resumeAt;
+      if (resumeAt > 0) {
+        if (Math.abs(video.currentTime - resumeAt) > 2) {
+          video.currentTime = resumeAt;
+        }
         setResumeBanner(resumeAt);
       } else if (
         currentPrefs.autoSkipIntro &&
         intro > 0 &&
-        resumeAt <= 5 &&
+        resumeAt <= 3 &&
         (!video.duration || intro < video.duration - 10)
       ) {
         const fromTime = video.currentTime || 0;
@@ -353,9 +404,24 @@ export function VideoPlayer({
         enableWorker: true,
         lowLatencyMode: false,
         maxBufferLength: 45,
+        startPosition: targetResume > 0 ? targetResume : -1,
         ...(hlsLoader ? { loader: hlsLoader } : {}),
       });
       hlsRef.current = hls;
+
+      const onLoadedMetaSeek = () => {
+        if (metaSeekDone) return;
+        metaSeekDone = true;
+        const resumeAt = resolveResumeSeconds(
+          Math.max(initialTimeRef.current, liveTimeRef.current),
+          video.duration
+        );
+        if (resumeAt > 0 && Math.abs(video.currentTime - resumeAt) > 2) {
+          video.currentTime = resumeAt;
+          setResumeBanner(resumeAt);
+        }
+      };
+      video.addEventListener('loadedmetadata', onLoadedMetaSeek);
 
       hls.loadSource(streamSrc);
       hls.attachMedia(video);
@@ -391,6 +457,14 @@ export function VideoPlayer({
       });
 
       return () => {
+        video.removeEventListener('loadedmetadata', onLoadedMetaSeek);
+        if (Number.isFinite(video.currentTime) && video.currentTime > 3) {
+          liveTimeRef.current = video.currentTime;
+          onLiveTimeChangeRef.current?.(video.currentTime, video.duration || 0);
+          if (Number.isFinite(video.duration) && video.duration > 0) {
+            onProgressRef.current(video.currentTime, video.duration);
+          }
+        }
         hls.destroy();
         hlsRef.current = null;
       };
@@ -398,15 +472,32 @@ export function VideoPlayer({
 
     if (video.canPlayType('application/vnd.apple.mpegurl')) {
       let fellBackNative = false;
-      video.src = streamSrc;
+      const nativeUseWorkerProxy =
+        prefs.proxyHls && Boolean(externalWorkerSegmentBase);
+      if (nativeUseWorkerProxy) {
+        setSegmentDelivery('worker-proxy');
+        video.src = `/api/proxy/hls?url=${encodeURIComponent(activeM3u8)}&stripAds=${
+          prefs.stripAds ? '1' : '0'
+        }&proxySegments=1`;
+      } else {
+        video.src = streamSrc;
+      }
       const onLoaded = () => {
         tryApplyInitialSeek();
         video.play().catch(() => {});
       };
       const onNativeError = () => {
-        if (prefs.proxyHls && !useFullProxy && !fellBackNative) {
-          fellBackNative = true;
-          setSegmentDelivery('proxy-fallback');
+        if (fellBackNative) return;
+        fellBackNative = true;
+        if (saveVercelNoProxy && !allowVercelProxyForEp && hasEmbed) {
+          setZeroVercelEmbedActive(true);
+          setMode('embed');
+          return;
+        }
+        if (prefs.proxyHls && !nativeUseWorkerProxy && !useFullProxy) {
+          setSegmentDelivery(
+            externalWorkerSegmentBase ? 'worker-proxy' : 'proxy-fallback'
+          );
           video.src = `/api/proxy/hls?url=${encodeURIComponent(activeM3u8)}&stripAds=${
             prefs.stripAds ? '1' : '0'
           }&proxySegments=1`;
@@ -417,6 +508,13 @@ export function VideoPlayer({
       return () => {
         video.removeEventListener('loadedmetadata', onLoaded);
         video.removeEventListener('error', onNativeError);
+        if (Number.isFinite(video.currentTime) && video.currentTime > 3) {
+          liveTimeRef.current = video.currentTime;
+          onLiveTimeChangeRef.current?.(video.currentTime, video.duration || 0);
+          if (Number.isFinite(video.duration) && video.duration > 0) {
+            onProgressRef.current(video.currentTime, video.duration);
+          }
+        }
       };
     }
 
@@ -574,7 +672,15 @@ export function VideoPlayer({
 
   const handleTimeUpdate = () => {
     const video = videoRef.current;
-    if (!video || !video.duration) return;
+    if (!video) return;
+    if (Number.isFinite(video.currentTime)) {
+      liveTimeRef.current = video.currentTime;
+      onLiveTimeChangeRef.current?.(
+        video.currentTime,
+        Number.isFinite(video.duration) ? video.duration : 0
+      );
+    }
+    if (!video.duration) return;
 
     if (!watchedMarkedRef.current && video.currentTime / video.duration >= 0.85) {
       watchedMarkedRef.current = true;
@@ -601,7 +707,15 @@ export function VideoPlayer({
 
   const handlePauseOrSeek = () => {
     const video = videoRef.current;
-    if (!video || !video.duration) return;
+    if (!video) return;
+    if (Number.isFinite(video.currentTime)) {
+      liveTimeRef.current = video.currentTime;
+      onLiveTimeChangeRef.current?.(
+        video.currentTime,
+        Number.isFinite(video.duration) ? video.duration : 0
+      );
+    }
+    if (!video.duration) return;
     lastSavedRef.current = Date.now();
     onProgress(video.currentTime, video.duration);
   };
@@ -950,6 +1064,18 @@ export function VideoPlayer({
                 <Shield className="h-3.5 w-3.5" />
                 {prefs.sandboxEmbed ? 'Đang chặn popup iframe' : 'Iframe mở rộng'}
               </button>
+
+              {Math.max(initialTime || 0, liveTimeRef.current || 0) > 3 && (
+                <span
+                  data-embed-resume-time={Math.floor(
+                    Math.max(initialTime || 0, liveTimeRef.current || 0)
+                  )}
+                  title="Mốc thời gian đang xem được giữ đồng bộ; khi chuyển sang nguồn HLS sẽ phát tiếp tại mốc này."
+                  className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-bg px-2.5 py-1 font-mono text-cinema-gold"
+                >
+                  Mốc đang xem: {formatClock(Math.max(initialTime || 0, liveTimeRef.current || 0))}
+                </span>
+              )}
 
               {zeroVercelEmbedActive && (
                 <>

@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   buildBackupPayload,
+  clearEpisodeProgress,
   loadFavorites,
   loadHistory,
   loadPlayerPrefs,
@@ -609,6 +610,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     savePlaylists(DEFAULT_PLAYLISTS);
     setSkipConfig({});
     saveSkipConfig({});
+    clearEpisodeProgress();
     setSources(DEFAULT_SOURCES);
     saveSources(DEFAULT_SOURCES);
     setSyncStatus('local');

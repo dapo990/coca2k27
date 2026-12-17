@@ -13,6 +13,7 @@ import {
   Square,
 } from 'lucide-react';
 import { downloadHlsEpisode, type DownloadProgress } from '@/lib/downloader';
+import { useStore } from './StoreProvider';
 import type { EpisodeItem } from '@/lib/types';
 
 interface BatchDownloadPanelProps {
@@ -44,6 +45,7 @@ export function BatchDownloadPanel({
   resolveEpisodeM3u8,
   stripAds,
 }: BatchDownloadPanelProps) {
+  const { siteSettings } = useStore();
   const [expanded, setExpanded] = useState(false);
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
   const [rangeStart, setRangeStart] = useState(1);
@@ -115,6 +117,7 @@ export function BatchDownloadPanel({
           m3u8Url: item.m3u8Url,
           fileNameBase: `${movieTitle} - ${item.episode.name}`,
           stripAds,
+          segmentProxyUrl: siteSettings.segmentProxyUrl,
           signal: controller.signal,
           onProgress: (p: DownloadProgress) => {
             const pct =

@@ -6,15 +6,90 @@ import {
   parseAndValidateBackupJson,
 } from '../src/lib/storage';
 import {
+  areSameEpisode,
+  findBestHistoryForMovie,
   normalizeEpisodeWatchKey,
+  resolveResumeSeconds,
   shouldTriggerOutroSkip,
 } from '../src/lib/watchUtils';
+import type { WatchHistoryEntry } from '../src/lib/types';
 
 test('normalizeEpisodeWatchKey unifies numeric episode labels across sources', () => {
   assert.equal(normalizeEpisodeWatchKey({ slug: 'tap-01', name: 'Tập 01' }), 'num:1');
   assert.equal(normalizeEpisodeWatchKey({ slug: '1', name: '1' }), 'num:1');
   assert.equal(normalizeEpisodeWatchKey({ slug: 'tap-15', name: '15' }), 'num:15');
   assert.equal(normalizeEpisodeWatchKey({ slug: 'Full', name: 'Full' }), 'full');
+  assert.equal(normalizeEpisodeWatchKey({ slug: 'tap-full', name: 'Full HD Vietsub' }), 'full');
+});
+
+test('areSameEpisode, resolveResumeSeconds, and findBestHistoryForMovie match cross-source progress', () => {
+  assert.equal(
+    areSameEpisode({ slug: 'tap-03', name: 'Tập 03' }, { slug: '3', name: '3' }),
+    true
+  );
+  assert.equal(
+    areSameEpisode({ slug: 'full', name: 'Full' }, { slug: 'tap-dac-biet', name: 'HD' }, true),
+    true
+  );
+  assert.equal(
+    areSameEpisode({ slug: 'tap-1', name: '1' }, { slug: 'tap-2', name: '2' }, false),
+    false
+  );
+
+  assert.equal(resolveResumeSeconds(2, 1000), 0);
+  assert.equal(resolveResumeSeconds(120, 1000), 120);
+  assert.equal(resolveResumeSeconds(970, 1000), 0);
+  assert.equal(resolveResumeSeconds(65), 65);
+
+  const hist: WatchHistoryEntry[] = [
+    {
+      canonicalKey: 'oppenheimer::2023',
+      sourceId: 'phim4k',
+      slug: 'oppenheimer-vsm',
+      name: 'Oppenheimer',
+      originName: 'Oppenheimer',
+      posterUrl: 'p',
+      thumbUrl: 't',
+      episodeSlug: 'full',
+      episodeName: 'Full',
+      serverName: 'Phim4K · Vietsub',
+      currentTime: 342,
+      duration: 10800,
+      updatedAt: 2000,
+      year: 2023,
+    },
+    {
+      canonicalKey: 'old-movie::2020',
+      sourceId: 'kkphim',
+      slug: 'cu-phim',
+      name: 'Phim Cũ',
+      originName: 'Old Movie',
+      posterUrl: 'p',
+      thumbUrl: 't',
+      episodeSlug: 'tap-1',
+      episodeName: '1',
+      serverName: 'KKPhim',
+      currentTime: 90,
+      duration: 3600,
+      updatedAt: 1000,
+    },
+  ];
+
+  // Cross-source lookup via originName/matchSlugs even if primary slug in URL differs
+  const bySlug = findBestHistoryForMovie(hist, {
+    canonicalKey: 'other::2023',
+    slug: 'oppenheimer-kk',
+    matchSlugs: ['oppenheimer-kk', 'oppenheimer-vsm'],
+  });
+  assert.equal(bySlug?.currentTime, 342);
+
+  const byOrigin = findBestHistoryForMovie(hist, {
+    canonicalKey: 'different-key::2023',
+    slug: 'oppenheimer-nguonc',
+    name: 'Oppenheimer (2023)',
+    originName: 'Oppenheimer',
+  });
+  assert.equal(byOrigin?.currentTime, 342);
 });
 
 test('shouldTriggerOutroSkip validates duration and outro threshold safely', () => {

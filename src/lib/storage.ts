@@ -22,6 +22,7 @@ const KEYS = {
   watched: 'phimgop:v1:watched',
   playlists: 'phimgop:v1:playlists',
   skipConfig: 'phimgop:v1:skipConfig',
+  episodeProgress: 'phimgop_ep_progress_v1',
 } as const;
 
 function hasStorage(): boolean {
@@ -131,6 +132,67 @@ export function loadSkipConfig(): ShowSkipConfigMap {
 
 export function saveSkipConfig(config: ShowSkipConfigMap): void {
   writeJson(KEYS.skipConfig, config);
+}
+
+export interface EpisodeProgressRecord {
+  currentTime: number;
+  duration: number;
+  updatedAt: number;
+}
+
+type EpisodeProgressMap = Record<string, EpisodeProgressRecord>;
+
+function buildEpisodeProgressKey(canonicalKey: string, epKey: string): string {
+  return `${canonicalKey}::${epKey}`;
+}
+
+export function getEpisodeProgress(
+  canonicalKey: string,
+  epKey: string
+): EpisodeProgressRecord | null {
+  if (!canonicalKey || !epKey) return null;
+  const map = readJson<EpisodeProgressMap>(KEYS.episodeProgress, {});
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return null;
+  const entry = map[buildEpisodeProgressKey(canonicalKey, epKey)];
+  if (!entry || typeof entry !== 'object' || !Number.isFinite(entry.currentTime)) {
+    return null;
+  }
+  return entry;
+}
+
+export function saveEpisodeProgress(
+  canonicalKey: string,
+  epKey: string,
+  currentTime: number,
+  duration: number
+): void {
+  if (!canonicalKey || !epKey || !Number.isFinite(currentTime) || currentTime < 1) {
+    return;
+  }
+  const rawMap = readJson<EpisodeProgressMap>(KEYS.episodeProgress, {});
+  const map: EpisodeProgressMap =
+    rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap) ? { ...rawMap } : {};
+
+  map[buildEpisodeProgressKey(canonicalKey, epKey)] = {
+    currentTime,
+    duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+    updatedAt: Date.now(),
+  };
+
+  const entries = Object.entries(map)
+    .sort(([, a], [, b]) => (b?.updatedAt || 0) - (a?.updatedAt || 0))
+    .slice(0, 150);
+
+  writeJson(KEYS.episodeProgress, Object.fromEntries(entries));
+}
+
+export function clearEpisodeProgress(): void {
+  if (!hasStorage()) return;
+  try {
+    window.localStorage.removeItem(KEYS.episodeProgress);
+  } catch {
+    // Ignore storage errors gracefully
+  }
 }
 
 export function buildBackupPayload(data: {

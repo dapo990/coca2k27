@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { rewriteM3u8Manifest } from '@/lib/hls';
+import { normalizeWorkerSegmentBase } from '@/lib/hlsTransport';
 import { fetchWithRetry } from '@/lib/http';
 import { assertSafeExternalUrl } from '@/lib/security';
 import { canUserAccessPlayback, getSessionUserFromRequest } from '@/lib/server/auth';
+import { getSiteSettings } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,9 +53,17 @@ export async function GET(request: NextRequest) {
 
     const manifestText = await upstream.text();
     const finalUrl = upstream.url || parsedUrl.toString();
+    let segmentProxyBase = '/api/proxy/segment';
+    if (proxySegments) {
+      const siteSettings = await getSiteSettings().catch(() => null);
+      const workerBase = normalizeWorkerSegmentBase(siteSettings?.segmentProxyUrl);
+      if (workerBase) {
+        segmentProxyBase = workerBase;
+      }
+    }
     const rewritten = rewriteM3u8Manifest(manifestText, finalUrl, {
       proxyBase: '/api/proxy/hls',
-      segmentProxyBase: '/api/proxy/segment',
+      segmentProxyBase,
       proxySegments,
       stripAds,
     });

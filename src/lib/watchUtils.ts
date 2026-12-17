@@ -1,3 +1,16 @@
+import type { WatchHistoryEntry } from './types';
+
+function normalizeTitleForHistory(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
+}
+
 export function normalizeEpisodeWatchKey(ep: { slug?: string; name?: string }): string {
   const raw = String(ep.slug || ep.name || 'full').toLowerCase().trim();
   const numMatch = /(\d+)/.exec(raw);
@@ -5,7 +18,89 @@ export function normalizeEpisodeWatchKey(ep: { slug?: string; name?: string }): 
     return `num:${Number(numMatch[1])}`;
   }
   const clean = raw.replace(/[^a-z0-9]+/g, '');
-  return clean || 'full';
+  if (!clean || clean.includes('full')) {
+    return 'full';
+  }
+  return clean;
+}
+
+export function areSameEpisode(
+  a?: { slug?: string; name?: string } | null,
+  b?: { slug?: string; name?: string } | null,
+  isSingleEpisode = false
+): boolean {
+  if (!a || !b) return false;
+  if (isSingleEpisode) return true;
+  return normalizeEpisodeWatchKey(a) === normalizeEpisodeWatchKey(b);
+}
+
+export function resolveResumeSeconds(
+  candidateSec: number,
+  durationSec?: number
+): number {
+  if (!Number.isFinite(candidateSec) || candidateSec <= 3) {
+    return 0;
+  }
+  if (
+    typeof durationSec === 'number' &&
+    Number.isFinite(durationSec) &&
+    durationSec > 0 &&
+    candidateSec >= durationSec * 0.96
+  ) {
+    return 0;
+  }
+  return candidateSec;
+}
+
+export function findBestHistoryForMovie(
+  history: readonly WatchHistoryEntry[],
+  target: {
+    canonicalKey: string;
+    slug: string;
+    name?: string;
+    originName?: string;
+    matchSlugs?: string[];
+  }
+): WatchHistoryEntry | undefined {
+  if (!Array.isArray(history) || history.length === 0) return undefined;
+
+  const slugSet = new Set(
+    [target.slug, ...(target.matchSlugs || [])]
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const normOrigin = normalizeTitleForHistory(target.originName);
+  const normName = normalizeTitleForHistory(target.name);
+
+  let best: WatchHistoryEntry | undefined;
+  let bestScore = -1;
+
+  for (const item of history) {
+    let tierScore = 0;
+    if (item.canonicalKey && item.canonicalKey === target.canonicalKey) {
+      tierScore = 3;
+    } else if (item.slug && slugSet.has(item.slug.trim().toLowerCase())) {
+      tierScore = 2;
+    } else {
+      const itemOrigin = normalizeTitleForHistory(item.originName);
+      const itemName = normalizeTitleForHistory(item.name);
+      if (
+        (normOrigin && (itemOrigin === normOrigin || itemName === normOrigin)) ||
+        (normName && (itemName === normName || itemOrigin === normName))
+      ) {
+        tierScore = 1;
+      }
+    }
+
+    if (tierScore === 0) continue;
+    const score = tierScore * 1_000_000_000_000 + (item.updatedAt || 0);
+    if (!best || score > bestScore) {
+      best = item;
+      bestScore = score;
+    }
+  }
+
+  return best;
 }
 
 export function shouldTriggerOutroSkip(
