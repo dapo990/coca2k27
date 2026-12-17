@@ -167,6 +167,11 @@ export function VideoPlayer({
   const [levels, setLevels] = useState<{ index: number; label: string }[]>([]);
   const [currentLevel, setCurrentLevel] = useState<number>(-1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
+  const pseudoFullscreenRef = useRef(false);
+  pseudoFullscreenRef.current = pseudoFullscreen;
+  const isFullscreen = isNativeFullscreen || pseudoFullscreen;
   const [resumePromptSec, setResumePromptSec] = useState<number | null>(() => {
     const s = resolveResumeSeconds(initialTime || 0);
     return s > 0 ? s : null;
@@ -932,11 +937,7 @@ export function VideoPlayer({
           break;
         case 'f':
         case 'F':
-          if (document.fullscreenElement) {
-            document.exitFullscreen().catch(() => {});
-          } else {
-            containerRef.current?.requestFullscreen().catch(() => {});
-          }
+          void handleToggleFullscreen();
           break;
         case 's':
         case 'S':
@@ -1077,6 +1078,80 @@ export function VideoPlayer({
     }
   };
 
+  useEffect(() => {
+    const syncFullscreenState = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const fsEl = document.fullscreenElement || doc.webkitFullscreenElement || null;
+      const active = Boolean(fsEl);
+      setIsNativeFullscreen(active);
+      if (active) setPseudoFullscreen(false);
+    };
+    syncFullscreenState();
+    document.addEventListener('fullscreenchange', syncFullscreenState);
+    document.addEventListener('webkitfullscreenchange', syncFullscreenState);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreenState);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pseudoFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPseudoFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onEscape);
+    };
+  }, [pseudoFullscreen]);
+
+  const handleToggleFullscreen = async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const fsEl = document.fullscreenElement || doc.webkitFullscreenElement || null;
+    if (fsEl || pseudoFullscreenRef.current) {
+      setPseudoFullscreen(false);
+      if (fsEl) {
+        const exitCall = document.exitFullscreen
+          ? document.exitFullscreen()
+          : doc.webkitExitFullscreen?.();
+        void Promise.resolve(exitCall).catch(() => {});
+      }
+      return;
+    }
+
+    const el = containerRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    }) | null;
+    const reqCall = el?.requestFullscreen
+      ? el.requestFullscreen()
+      : el?.webkitRequestFullscreen?.();
+    if (reqCall !== undefined) {
+      const safeReq = Promise.resolve(reqCall).catch(() => {});
+      await Promise.race([
+        safeReq,
+        new Promise<void>((resolve) => setTimeout(resolve, 250)),
+      ]);
+    }
+
+    const activeAfter = Boolean(
+      document.fullscreenElement ||
+        (document as Document & { webkitFullscreenElement?: Element | null })
+          .webkitFullscreenElement
+    );
+    if (!activeAfter) {
+      setPseudoFullscreen(true);
+    }
+  };
+
   if (!episode) {
     return (
       <div className="flex aspect-video w-full items-center justify-center rounded-2xl border border-cinema-border bg-cinema-surface text-sm text-cinema-muted">
@@ -1096,11 +1171,30 @@ export function VideoPlayer({
 
       <div
         ref={containerRef}
-        className={`relative overflow-hidden rounded-2xl border border-cinema-border bg-black shadow-2xl ${
-          lightsOff ? 'z-40' : ''
-        }`}
+        data-fullscreen-active={isFullscreen ? 'true' : 'false'}
+        className={`relative overflow-hidden border border-cinema-border bg-black shadow-2xl ${
+          pseudoFullscreen
+            ? 'fixed inset-0 z-50 flex h-[100dvh] w-screen items-center justify-center rounded-none border-0'
+            : isNativeFullscreen
+              ? 'flex h-full w-full items-center justify-center rounded-none border-0'
+              : 'rounded-2xl'
+        } ${lightsOff && !pseudoFullscreen ? 'z-40' : ''}`}
       >
-        <div className="relative aspect-video w-full">
+        <div className={`relative w-full ${isFullscreen ? 'h-full' : 'aspect-video'}`}>
+          {isFullscreen && (
+            <button
+              type="button"
+              data-exit-fullscreen-btn="true"
+              onClick={() => {
+                void handleToggleFullscreen();
+              }}
+              aria-label="Thu nhỏ"
+              className="absolute right-3 top-3 z-30 inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-black/75 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition-colors hover:border-cinema-gold hover:bg-black/90 hover:text-cinema-gold"
+            >
+              <Minimize className="h-3.5 w-3.5" />
+              <span>Thu nhỏ</span>
+            </button>
+          )}
           {resolvingStream ? (
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-black text-xs text-cinema-muted">
               <Loader2 className="h-7 w-7 animate-spin text-cinema-gold" />
@@ -1625,17 +1719,25 @@ export function VideoPlayer({
 
           <button
             type="button"
+            data-fullscreen-toggle-btn="true"
             onClick={() => {
-              if (document.fullscreenElement) {
-                document.exitFullscreen().catch(() => {});
-              } else {
-                containerRef.current?.requestFullscreen().catch(() => {});
-              }
+              void handleToggleFullscreen();
             }}
-            aria-label="Toàn màn hình"
-            className="rounded-lg border border-cinema-border bg-cinema-bg p-1.5 text-cinema-muted hover:text-cinema-text"
+            aria-label={isFullscreen ? 'Thu nhỏ màn hình' : 'Toàn màn hình'}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+              isFullscreen
+                ? 'border-cinema-gold bg-cinema-gold/15 text-cinema-gold'
+                : 'border-cinema-border bg-cinema-bg text-cinema-muted hover:text-cinema-text'
+            }`}
           >
-            {lightsOff ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
+            {isFullscreen ? (
+              <>
+                <Minimize className="h-3.5 w-3.5" />
+                <span>Thu nhỏ</span>
+              </>
+            ) : (
+              <Maximize className="h-3.5 w-3.5" />
+            )}
           </button>
         </div>
       </div>

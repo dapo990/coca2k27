@@ -5,7 +5,9 @@ import {
   buildSearchKeywordsForSection,
   curateCollectionMovies,
   dedupeMoviesByKey,
+  findHomeCollectionSection,
   getMovieDedupKeys,
+  HOME_COLLECTION_SECTIONS,
   HOME_SECTIONS,
   isA24Movie,
   isAvengersMovie,
@@ -564,4 +566,21 @@ test('Netflix-style smart metadata classifiers, season diversity capping, and cr
   assert.deepEqual(rowsById['tvb-series']?.map((m) => m.canonicalKey), ['fh-a']);
   assert.ok((rowsById['phim-bo'] || []).every((m) => isSeriesMovie(m)));
   assert.ok((rowsById['phim-le'] || []).every((m) => !isSeriesMovie(m)));
+});
+
+test('v2.21 curated collection hrefs point to dedicated /browse/bo-suu-tap routes instead of single-title search', () => {
+  assert.equal(HOME_COLLECTION_SECTIONS.length, 10);
+  for (const sec of HOME_COLLECTION_SECTIONS) {
+    assert.equal(
+      sec.href,
+      `/browse/bo-suu-tap%3A${sec.id}`,
+      `Section ${sec.id} should route to curated collection browse`
+    );
+    assert.equal(sec.href.startsWith('/search'), false);
+  }
+  const oscar = findHomeCollectionSection('oscar-winners');
+  assert.equal(oscar?.title, 'Phim đoạt giải Oscar');
+  const imdb = findHomeCollectionSection('top-imdb');
+  assert.equal(imdb?.badge, 'TOP IMDb');
+  assert.equal(findHomeCollectionSection('nonexistent'), undefined);
 });

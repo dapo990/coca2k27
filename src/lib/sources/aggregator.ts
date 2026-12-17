@@ -1,4 +1,10 @@
 import { apiCache } from '@/lib/cache';
+import {
+  curateCollectionMovies,
+  dedupeMoviesByKey,
+  findHomeCollectionSection,
+  sortHomeRowMovies,
+} from '@/lib/homeDiscovery';
 import { parseVariantPlaylist } from '@/lib/hls';
 import { fetchWithRetry } from '@/lib/http';
 import {
@@ -343,6 +349,94 @@ export async function fetchUnifiedCatalog(
     hasMore,
   };
   apiCache.set(cacheKey, payload, 120_000);
+  return payload;
+}
+
+export async function fetchCuratedCollectionCatalog(
+  sources: SourceConfig[],
+  collectionId: string,
+  page = 1,
+  mergeDuplicates = true,
+  filters?: CatalogFilters
+): Promise<{
+  items: UnifiedMovie[];
+  sourceStatuses: SourceStatus[];
+  page: number;
+  hasMore: boolean;
+}> {
+  const section = findHomeCollectionSection(collectionId);
+  if (!section) {
+    return { items: [], sourceStatuses: [], page, hasMore: false };
+  }
+
+  const active = [...sources]
+    .filter((s) => s.enabled)
+    .sort((a, b) => a.priority - b.priority);
+
+  const filterKey = filters
+    ? `${filters.genre || ''}:${filters.country || ''}:${filters.year || ''}:${filters.sortField || ''}:${filters.sortType || ''}`
+    : '';
+  const cacheKey = `collection:${section.id}:${page}:${mergeDuplicates}:${filterKey}:${active
+    .map((s) => `${s.id}@${s.baseUrl}`)
+    .join(',')}`;
+  const cached = apiCache.get<{
+    items: UnifiedMovie[];
+    sourceStatuses: SourceStatus[];
+    page: number;
+    hasMore: boolean;
+  }>(cacheKey);
+  if (cached) return cached;
+
+  const allKeywords = Array.from(
+    new Set([...section.anchorKeywords, ...section.extraKeywords])
+  );
+  const perPage = 24;
+  const searchResults = await Promise.allSettled(
+    allKeywords.map((kw) => fetchUnifiedSearch(sources, kw, 1, mergeDuplicates))
+  );
+
+  const rawLists: UnifiedMovie[][] = [];
+  const statusBySource = new Map<string, SourceStatus>();
+
+  for (const res of searchResults) {
+    if (res.status !== 'fulfilled') continue;
+    rawLists.push(res.value.items);
+    for (const st of res.value.sourceStatuses) {
+      const prev = statusBySource.get(st.sourceId);
+      if (!prev) {
+        statusBySource.set(st.sourceId, { ...st });
+      } else {
+        prev.ok = prev.ok || st.ok;
+        prev.count = Math.max(prev.count, st.count);
+      }
+    }
+  }
+
+  const merged = dedupeMoviesByKey(rawLists);
+  let curated = curateCollectionMovies(section.collectionFilter, merged, () => 0.5);
+
+  if (filters?.year) {
+    curated = curated.filter((m) => m.year === filters.year);
+  }
+  if (filters?.sortField === 'year') {
+    curated = sortHomeRowMovies(curated, 'year');
+  } else if (filters?.sortField === '_id') {
+    curated = sortHomeRowMovies(curated, 'name');
+  } else {
+    curated = sortHomeRowMovies(curated, 'imdb');
+  }
+
+  const start = (page - 1) * perPage;
+  const pageItems = curated.slice(start, start + perPage);
+  const hasMore = start + perPage < curated.length;
+
+  const payload = {
+    items: pageItems,
+    sourceStatuses: Array.from(statusBySource.values()),
+    page,
+    hasMore,
+  };
+  apiCache.set(cacheKey, payload, 180_000);
   return payload;
 }
 

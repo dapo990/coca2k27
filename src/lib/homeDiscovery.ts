@@ -57,6 +57,8 @@ export type HomeSectionDef =
       collectionFilter: HomeCollectionFilter;
     };
 
+export type HomeSearchSectionDef = Extract<HomeSectionDef, { kind: 'search' }>;
+
 export const HOME_SECTIONS: HomeSectionDef[] = [
   {
     id: 'moi-cap-nhat',
@@ -74,7 +76,7 @@ export const HOME_SECTIONS: HomeSectionDef[] = [
     shortLabel: 'Top IMDb',
     badge: 'TOP IMDb',
     badgeTone: 'imdb',
-    href: '/browse/phim-le',
+    href: '/browse/bo-suu-tap%3Atop-imdb',
     eager: true,
     kind: 'search',
     anchorKeywords: [
@@ -116,7 +118,7 @@ export const HOME_SECTIONS: HomeSectionDef[] = [
     shortLabel: 'Giải Oscar',
     badge: 'OSCAR',
     badgeTone: 'oscar',
-    href: '/search?q=oppenheimer',
+    href: '/browse/bo-suu-tap%3Aoscar-winners',
     eager: true,
     kind: 'search',
     anchorKeywords: [
@@ -160,7 +162,7 @@ export const HOME_SECTIONS: HomeSectionDef[] = [
     shortLabel: 'Cannes & Quả Cầu Vàng',
     badge: 'AWARDS',
     badgeTone: 'awards',
-    href: '/search?q=anatomy%20of%20a%20fall',
+    href: '/browse/bo-suu-tap%3Afestival-awards',
     kind: 'search',
     anchorKeywords: [
       'anatomy of a fall',
@@ -199,7 +201,7 @@ export const HOME_SECTIONS: HomeSectionDef[] = [
     shortLabel: 'Marvel Studios',
     badge: 'MARVEL',
     badgeTone: 'marvel',
-    href: '/search?q=avengers',
+    href: '/browse/bo-suu-tap%3Amarvel-studios',
     eager: true,
     kind: 'search',
     anchorKeywords: ['avengers', 'marvel'],
@@ -224,7 +226,7 @@ export const HOME_SECTIONS: HomeSectionDef[] = [
     shortLabel: 'DC Studios',
     badge: 'DC',
     badgeTone: 'dc',
-    href: '/search?q=batman',
+    href: '/browse/bo-suu-tap%3Adc-studios',
     kind: 'search',
     anchorKeywords: [
       'batman',
@@ -257,7 +259,7 @@ export const HOME_SECTIONS: HomeSectionDef[] = [
     shortLabel: 'Studio Ghibli',
     badge: 'GHIBLI',
     badgeTone: 'ghibli',
-    href: '/browse/hoat-hinh?country=nhat-ban',
+    href: '/browse/bo-suu-tap%3Astudio-ghibli',
     eager: true,
     kind: 'search',
     anchorKeywords: [
@@ -293,7 +295,7 @@ export const HOME_SECTIONS: HomeSectionDef[] = [
     shortLabel: 'Disney & Pixar',
     badge: 'PIXAR',
     badgeTone: 'pixar',
-    href: '/search?q=toy%20story',
+    href: '/browse/bo-suu-tap%3Adisney-pixar',
     kind: 'search',
     anchorKeywords: [
       'toy story',
@@ -330,7 +332,7 @@ export const HOME_SECTIONS: HomeSectionDef[] = [
     shortLabel: 'DreamWorks',
     badge: 'DREAMWORKS',
     badgeTone: 'dreamworks',
-    href: '/search?q=kung%20fu%20panda',
+    href: '/browse/bo-suu-tap%3Adreamworks',
     kind: 'search',
     anchorKeywords: [
       'shrek',
@@ -360,7 +362,7 @@ export const HOME_SECTIONS: HomeSectionDef[] = [
     shortLabel: 'A24',
     badge: 'A24',
     badgeTone: 'a24',
-    href: '/search?q=midsommar',
+    href: '/browse/bo-suu-tap%3Aa24-studio',
     kind: 'search',
     anchorKeywords: [
       'hereditary',
@@ -406,7 +408,7 @@ export const HOME_SECTIONS: HomeSectionDef[] = [
     shortLabel: 'Phim bộ TVB',
     badge: 'TVB',
     badgeTone: 'tvb',
-    href: '/search?q=bang%20chung%20thep',
+    href: '/browse/bo-suu-tap%3Atvb-series',
     kind: 'search',
     anchorKeywords: [
       'bang chung thep',
@@ -1791,4 +1793,16 @@ export function allocateUniqueHomeRows(
   }
 
   return { topTrending, rowsById };
+}
+
+export const HOME_COLLECTION_SECTIONS: HomeSearchSectionDef[] = HOME_SECTIONS.filter(
+  (sec): sec is HomeSearchSectionDef => sec.kind === 'search'
+);
+
+export function findHomeCollectionSection(
+  sectionId: string
+): HomeSearchSectionDef | undefined {
+  const cleanId = sectionId.trim().toLowerCase();
+  if (!cleanId) return undefined;
+  return HOME_COLLECTION_SECTIONS.find((sec) => sec.id === cleanId);
 }

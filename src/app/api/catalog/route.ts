@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUserFromRequest } from '@/lib/server/auth';
 import { getGlobalSources } from '@/lib/server/db';
 import { sanitizeMoviesForPublic } from '@/lib/server/publicSanitize';
-import { fetchUnifiedCatalog } from '@/lib/sources/aggregator';
+import {
+  fetchCuratedCollectionCatalog,
+  fetchUnifiedCatalog,
+} from '@/lib/sources/aggregator';
 import { sanitizeSourcesInput } from '@/lib/sources/validate';
 import type { CatalogFilters } from '@/lib/types';
 
@@ -41,7 +44,15 @@ export async function GET(request: NextRequest) {
     sortType: sp.get('sortType') || undefined,
   });
 
-  const result = await fetchUnifiedCatalog(sources, category, page, merge, filters);
+  const result = category.startsWith('bo-suu-tap:')
+    ? await fetchCuratedCollectionCatalog(
+        sources,
+        category.slice('bo-suu-tap:'.length),
+        page,
+        merge,
+        filters
+      )
+    : await fetchUnifiedCatalog(sources, category, page, merge, filters);
   if (!isAdmin) {
     return NextResponse.json({
       ...result,
@@ -73,7 +84,15 @@ export async function POST(request: NextRequest) {
     const merge = isAdmin ? body.merge !== false : true;
     const filters = sanitizeFilters(body.filters);
 
-    const result = await fetchUnifiedCatalog(sources, category, page, merge, filters);
+    const result = category.startsWith('bo-suu-tap:')
+      ? await fetchCuratedCollectionCatalog(
+          sources,
+          category.slice('bo-suu-tap:'.length),
+          page,
+          merge,
+          filters
+        )
+      : await fetchUnifiedCatalog(sources, category, page, merge, filters);
     if (!isAdmin) {
       return NextResponse.json({
         ...result,

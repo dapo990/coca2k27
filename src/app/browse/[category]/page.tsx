@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ChevronLeft, ChevronRight, Filter, Layers, Loader2, X } from 'lucide-react';
 import { MovieCard } from '@/components/MovieCard';
 import { useStore } from '@/components/StoreProvider';
+import { findHomeCollectionSection, HOME_COLLECTION_SECTIONS } from '@/lib/homeDiscovery';
 import {
   MOVIE_COUNTRIES,
   MOVIE_GENRES,
@@ -16,6 +17,10 @@ import {
 import type { CatalogFilters, SourceStatus, UnifiedMovie } from '@/lib/types';
 
 function formatTitle(category: string, filters: CatalogFilters): string {
+  if (category.startsWith('bo-suu-tap:')) {
+    const colId = category.slice('bo-suu-tap:'.length);
+    return findHomeCollectionSection(colId)?.title || 'Bộ sưu tập tuyển chọn';
+  }
   const typeLabel = MOVIE_TYPES.find((t) => t.slug === category)?.name;
   if (typeLabel) return typeLabel;
   if (category.startsWith('the-loai:')) {
@@ -153,17 +158,40 @@ function BrowseContent({ category }: { category: string }) {
     };
   }, [hydrated, sources, category, page, genre, country, year, sortField]);
 
-  const hasActiveFilter = Boolean(genre || country || year || sortField !== 'modified.time');
+  const collectionId = category.startsWith('bo-suu-tap:')
+    ? category.slice('bo-suu-tap:'.length)
+    : '';
+  const collectionSection = collectionId
+    ? findHomeCollectionSection(collectionId)
+    : undefined;
+  const isCollectionBrowse = Boolean(collectionSection);
+
+  const hasActiveFilter = isCollectionBrowse
+    ? Boolean(year || sortField !== 'modified.time')
+    : Boolean(genre || country || year || sortField !== 'modified.time');
   const activeTypeValue = MOVIE_TYPES.some((t) => t.slug === category)
     ? category
     : 'moi-cap-nhat';
+  const resetHref = isCollectionBrowse
+    ? `/browse/${encodeURIComponent(category)}`
+    : `/browse/${encodeURIComponent(activeTypeValue)}`;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 pb-16">
+    <div
+      className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 pb-16"
+      data-collection-browse={isCollectionBrowse ? 'true' : undefined}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-cinema-text">
-          {formatTitle(category, { genre, country, year: year ? Number(year) : undefined })}
-        </h1>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {collectionSection?.badge && (
+            <span className="rounded-md border border-cinema-gold/40 bg-cinema-gold/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-cinema-gold">
+              {collectionSection.badge}
+            </span>
+          )}
+          <h1 className="text-2xl font-bold text-cinema-text">
+            {formatTitle(category, { genre, country, year: year ? Number(year) : undefined })}
+          </h1>
+        </div>
         <span className="font-mono text-xs text-cinema-muted">
           Trang {page} · {items.length} phim
         </span>
@@ -185,7 +213,7 @@ function BrowseContent({ category }: { category: string }) {
                 setYear('');
                 setSortField('modified.time');
                 setPage(1);
-                router.replace(`/browse/${encodeURIComponent(activeTypeValue)}`);
+                router.replace(resetHref);
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-cinema-crimson/40 bg-cinema-crimson/10 px-2.5 py-1 text-xs font-medium text-cinema-crimson hover:bg-cinema-crimson/20"
             >
@@ -195,60 +223,68 @@ function BrowseContent({ category }: { category: string }) {
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-          <select
-            aria-label="Định dạng phim"
-            value={activeTypeValue}
-            onChange={(e) => {
-              setPage(1);
-              updateUrlParams({ targetCategory: e.target.value });
-            }}
-            className="rounded-xl border border-cinema-border bg-cinema-bg px-3 py-2 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
-          >
-            {MOVIE_TYPES.map((t) => (
-              <option key={t.slug} value={t.slug}>
-                {t.name}
-              </option>
-            ))}
-          </select>
+        <div
+          className={`grid grid-cols-2 gap-2.5 ${
+            isCollectionBrowse ? 'sm:grid-cols-2 max-w-md' : 'sm:grid-cols-5'
+          }`}
+        >
+          {!isCollectionBrowse && (
+            <>
+              <select
+                aria-label="Định dạng phim"
+                value={activeTypeValue}
+                onChange={(e) => {
+                  setPage(1);
+                  updateUrlParams({ targetCategory: e.target.value });
+                }}
+                className="rounded-xl border border-cinema-border bg-cinema-bg px-3 py-2 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+              >
+                {MOVIE_TYPES.map((t) => (
+                  <option key={t.slug} value={t.slug}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
 
-          <select
-            aria-label="Thể loại phim"
-            value={genre}
-            onChange={(e) => {
-              const val = e.target.value;
-              setGenre(val);
-              setPage(1);
-              updateUrlParams({ genre: val });
-            }}
-            className="rounded-xl border border-cinema-border bg-cinema-bg px-3 py-2 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
-          >
-            <option value="">Tất cả thể loại</option>
-            {MOVIE_GENRES.map((g) => (
-              <option key={g.slug} value={g.slug}>
-                {g.name}
-              </option>
-            ))}
-          </select>
+              <select
+                aria-label="Thể loại phim"
+                value={genre}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setGenre(val);
+                  setPage(1);
+                  updateUrlParams({ genre: val });
+                }}
+                className="rounded-xl border border-cinema-border bg-cinema-bg px-3 py-2 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+              >
+                <option value="">Tất cả thể loại</option>
+                {MOVIE_GENRES.map((g) => (
+                  <option key={g.slug} value={g.slug}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
 
-          <select
-            aria-label="Quốc gia"
-            value={country}
-            onChange={(e) => {
-              const val = e.target.value;
-              setCountry(val);
-              setPage(1);
-              updateUrlParams({ country: val });
-            }}
-            className="rounded-xl border border-cinema-border bg-cinema-bg px-3 py-2 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
-          >
-            <option value="">Tất cả quốc gia</option>
-            {MOVIE_COUNTRIES.map((c) => (
-              <option key={c.slug} value={c.slug}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+              <select
+                aria-label="Quốc gia"
+                value={country}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCountry(val);
+                  setPage(1);
+                  updateUrlParams({ country: val });
+                }}
+                className="rounded-xl border border-cinema-border bg-cinema-bg px-3 py-2 text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+              >
+                <option value="">Tất cả quốc gia</option>
+                {MOVIE_COUNTRIES.map((c) => (
+                  <option key={c.slug} value={c.slug}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
 
           <select
             aria-label="Năm phát hành"
@@ -288,31 +324,52 @@ function BrowseContent({ category }: { category: string }) {
           </select>
         </div>
 
-        {/* Quick genre chips (all 20 genres) */}
-        <div className="flex flex-wrap gap-1.5 pt-1">
-          {MOVIE_GENRES.map((g) => {
-            const active = genre === g.slug;
-            return (
-              <button
-                key={g.slug}
-                type="button"
-                onClick={() => {
-                  const nextVal = active ? '' : g.slug;
-                  setGenre(nextVal);
-                  setPage(1);
-                  updateUrlParams({ genre: nextVal });
-                }}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  active
-                    ? 'border-cinema-gold bg-cinema-gold text-cinema-bg font-bold'
-                    : 'border-cinema-border bg-cinema-bg text-cinema-muted hover:border-cinema-gold/60 hover:text-cinema-text'
-                }`}
-              >
-                {g.name}
-              </button>
-            );
-          })}
-        </div>
+        {/* Quick collection / genre chips */}
+        {isCollectionBrowse ? (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {HOME_COLLECTION_SECTIONS.map((sec) => {
+              const active = collectionSection?.id === sec.id;
+              return (
+                <Link
+                  key={sec.id}
+                  href={sec.href}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-cinema-gold bg-cinema-gold text-cinema-bg font-bold'
+                      : 'border-cinema-border bg-cinema-bg text-cinema-muted hover:border-cinema-gold/60 hover:text-cinema-text'
+                  }`}
+                >
+                  {sec.shortLabel}
+                </Link>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {MOVIE_GENRES.map((g) => {
+              const active = genre === g.slug;
+              return (
+                <button
+                  key={g.slug}
+                  type="button"
+                  onClick={() => {
+                    const nextVal = active ? '' : g.slug;
+                    setGenre(nextVal);
+                    setPage(1);
+                    updateUrlParams({ genre: nextVal });
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-cinema-gold bg-cinema-gold text-cinema-bg font-bold'
+                      : 'border-cinema-border bg-cinema-bg text-cinema-muted hover:border-cinema-gold/60 hover:text-cinema-text'
+                  }`}
+                >
+                  {g.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Per-source status strip (Admin only) */}
@@ -350,7 +407,7 @@ function BrowseContent({ category }: { category: string }) {
           </p>
           {hasActiveFilter && (
             <Link
-              href={`/browse/${encodeURIComponent(activeTypeValue)}`}
+              href={resetHref}
               className="inline-flex items-center gap-1.5 rounded-xl bg-cinema-gold px-4 py-2 text-xs font-bold text-cinema-bg"
             >
               Đặt lại bộ lọc
