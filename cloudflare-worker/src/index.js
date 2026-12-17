@@ -88,9 +88,53 @@ export default {
     const reqUrl = new URL(request.url);
     if (reqUrl.pathname === '/health') {
       return Response.json(
-        { ok: true, service: 'phimgop-segment-worker' },
+        { ok: true, service: 'phimgop-segment-worker', tts: true },
         { status: 200, headers: baseCors }
       );
+    }
+
+    if (reqUrl.pathname === '/tts') {
+      const q = (reqUrl.searchParams.get('q') || '').trim();
+      const tl = reqUrl.searchParams.get('tl') === 'en' ? 'en' : 'vi';
+      if (q.length < 1 || q.length > 220) {
+        return Response.json(
+          { error: 'q must be 1..220 characters' },
+          { status: 400, headers: baseCors }
+        );
+      }
+
+      const targetUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(
+        q
+      )}&tl=${tl}&client=gtx`;
+
+      try {
+        const upstream = await fetch(targetUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0',
+          },
+        });
+        if (!upstream.ok) {
+          return Response.json(
+            { error: `Google TTS HTTP ${upstream.status}` },
+            { status: 502, headers: baseCors }
+          );
+        }
+        const buf = await upstream.arrayBuffer();
+        return new Response(buf, {
+          status: 200,
+          headers: {
+            ...baseCors,
+            'Content-Type': 'audio/mpeg',
+            'Content-Length': String(buf.byteLength),
+            'Cache-Control': 'public, max-age=86400',
+          },
+        });
+      } catch (err) {
+        return Response.json(
+          { error: err instanceof Error ? err.message : 'TTS proxy error' },
+          { status: 502, headers: baseCors }
+        );
+      }
     }
 
     if (reqUrl.pathname !== '/segment' && reqUrl.pathname !== '/') {

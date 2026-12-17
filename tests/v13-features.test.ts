@@ -36,6 +36,7 @@ import {
   computeAdaptiveSpeechRate,
   findActiveCueAtTime,
   hasMatchingLangVoice,
+  normalizeWorkerTtsBase,
   parseTimedVttCues,
   parseVttTimestampToSeconds,
   pickBestSpeechVoice,
@@ -422,5 +423,22 @@ test('subtitleSpeech parses VTT cues, locates active cue at time, cleans bilingu
   assert.equal(
     buildGoogleTtsAudioUrl('Xin chào', 'vi'),
     '/api/proxy/tts?q=Xin%20ch%C3%A0o&tl=vi'
+  );
+  assert.equal(
+    normalizeWorkerTtsBase('https://dawn-frost-a1e2.usa531441.workers.dev/'),
+    'https://dawn-frost-a1e2.usa531441.workers.dev/tts'
+  );
+  assert.equal(
+    normalizeWorkerTtsBase('http://127.0.0.1:8787/segment'),
+    'http://127.0.0.1:8787/tts'
+  );
+  assert.equal(normalizeWorkerTtsBase('ftp://bad-host'), null);
+  assert.equal(
+    buildGoogleTtsAudioUrl(
+      'Xin chào',
+      'vi',
+      'https://dawn-frost-a1e2.usa531441.workers.dev'
+    ),
+    'https://dawn-frost-a1e2.usa531441.workers.dev/tts?q=Xin%20ch%C3%A0o&tl=vi'
   );
 });

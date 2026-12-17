@@ -257,9 +257,32 @@ export function splitTextForTtsAudio(text: string, maxChars = 180): string[] {
   return chunks;
 }
 
+export function normalizeWorkerTtsBase(rawWorkerUrl?: string): string | null {
+  const trimmed = String(rawWorkerUrl || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    const cleanPath = parsed.pathname
+      .replace(/\/+$/, '')
+      .replace(/\/(?:segment|tts)$/i, '');
+    return `${parsed.origin}${cleanPath}/tts`;
+  } catch {
+    return null;
+  }
+}
+
 export function buildGoogleTtsAudioUrl(
   chunk: string,
-  targetLang: 'vi' | 'en'
+  targetLang: 'vi' | 'en',
+  workerUrl?: string
 ): string {
-  return `/api/proxy/tts?q=${encodeURIComponent(chunk)}&tl=${targetLang}`;
+  const workerBase = normalizeWorkerTtsBase(workerUrl);
+  const query = `q=${encodeURIComponent(chunk)}&tl=${targetLang}`;
+  if (workerBase) {
+    return `${workerBase}?${query}`;
+  }
+  return `/api/proxy/tts?${query}`;
 }

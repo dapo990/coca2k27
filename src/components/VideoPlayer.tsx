@@ -227,6 +227,7 @@ export function VideoPlayer({
   const [vttBlobUrl, setVttBlobUrl] = useState<string | null>(null);
 
   const dubAudioRef = useRef<HTMLAudioElement>(null);
+  const workerTtsFailedRef = useRef<boolean>(false);
   const isDubbingSpeakingRef = useRef<boolean>(false);
   const lastSpokenCueKeyRef = useRef<string | null>(null);
   const activeUtteranceIdRef = useRef<number>(0);
@@ -249,9 +250,17 @@ export function VideoPlayer({
   const hasM3u8 = Boolean(activeM3u8);
   const hasEmbed = Boolean(episode?.linkEmbed);
   const externalWorkerSegmentBase = normalizeWorkerSegmentBase(siteSettings.segmentProxyUrl);
+  const workerUrlRef = useRef<string | undefined>(siteSettings.segmentProxyUrl);
+  workerUrlRef.current = siteSettings.segmentProxyUrl;
+  const hasExternalWorkerRef = useRef<boolean>(false);
+  hasExternalWorkerRef.current = Boolean(externalWorkerSegmentBase);
   const saveVercelNoProxy =
     (siteSettings.playbackStrategy ?? 'save-vercel') === 'save-vercel' &&
     !externalWorkerSegmentBase;
+
+  useEffect(() => {
+    workerTtsFailedRef.current = false;
+  }, [siteSettings.segmentProxyUrl]);
 
   useEffect(() => {
     setDraftIntroSec(introSec);
@@ -942,12 +951,16 @@ export function VideoPlayer({
       restoreMovieAudio();
     };
 
-    const playChunk = (idx: number) => {
+    const playChunk = (idx: number, forceLocalProxy = false) => {
       if (activeUtteranceIdRef.current !== utteranceId) return;
       if (idx >= chunks.length) {
         finishAudio();
         return;
       }
+      const useWorker =
+        !forceLocalProxy &&
+        hasExternalWorkerRef.current &&
+        !workerTtsFailedRef.current;
       audio.onplay = () => {
         if (activeUtteranceIdRef.current !== utteranceId) return;
         isDubbingSpeakingRef.current = true;
@@ -957,13 +970,22 @@ export function VideoPlayer({
       };
       audio.onended = () => {
         if (activeUtteranceIdRef.current !== utteranceId) return;
-        playChunk(idx + 1);
+        playChunk(idx + 1, forceLocalProxy);
       };
       audio.onerror = () => {
         if (activeUtteranceIdRef.current !== utteranceId) return;
+        if (useWorker) {
+          workerTtsFailedRef.current = true;
+          playChunk(idx, true);
+          return;
+        }
         finishAudio('Không tải được giọng đọc Google TTS — hãy thử chọn giọng khác.');
       };
-      audio.src = buildGoogleTtsAudioUrl(chunks[idx], targetLang);
+      audio.src = buildGoogleTtsAudioUrl(
+        chunks[idx],
+        targetLang,
+        useWorker ? workerUrlRef.current : undefined
+      );
       audio.playbackRate = Math.min(2.0, Math.max(0.6, rate));
       audio.volume = volume;
       void audio.play().catch((err) => {
@@ -2623,7 +2645,9 @@ export function VideoPlayer({
               >
                 <option value="">Tự động (Ưu tiên giọng Việt tự nhiên)</option>
                 <option value={GOOGLE_TTS_VOICE_URI}>
-                  Google TTS (Tiếng Việt / English tự nhiên)
+                  {externalWorkerSegmentBase
+                    ? 'Google TTS (Tiếng Việt / English · Worker 0 B Vercel)'
+                    : 'Google TTS (Tiếng Việt / English tự nhiên)'}
                 </option>
                 {speechSupported &&
                   availableVoices.map((voice) => (
