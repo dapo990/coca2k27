@@ -14,6 +14,7 @@ import {
   type StoredUserRecord,
 } from '@/lib/server/auth';
 import { getStorageMode, kvGetJson } from '@/lib/server/db';
+import { recordUserLoginDevice } from '@/lib/server/loginAudit';
 
 export async function POST(request: NextRequest) {
   try {
@@ -34,6 +35,7 @@ export async function POST(request: NextRequest) {
 
     const adminUser = await verifyAdminLoginAsync(username, password);
     if (adminUser) {
+      await recordUserLoginDevice(adminUser.id, request);
       const rawAdminData = await kvGetJson<unknown>(userDataKey(adminUser.id));
       const cloudData = sanitizeUserCloudData(rawAdminData);
       const res = NextResponse.json({
@@ -74,6 +76,7 @@ export async function POST(request: NextRequest) {
     const rawData = await kvGetJson<unknown>(userDataKey(record.id));
     const cloudData = sanitizeUserCloudData(rawData);
     const publicUser = toPublicUser(record);
+    await recordUserLoginDevice(record.id, request);
 
     const res = NextResponse.json({
       user: publicUser,

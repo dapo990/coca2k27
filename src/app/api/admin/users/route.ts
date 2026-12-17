@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  ADMIN_OWNER_ID,
   getEffectiveAdminProfile,
   getEffectiveUserStatus,
   getSessionUserFromRequest,
@@ -17,6 +18,7 @@ import {
   type StoredUserRecord,
 } from '@/lib/server/auth';
 import { kvDelete, kvGetJson, kvSetJson } from '@/lib/server/db';
+import { deleteUserLoginHistory, getUserLoginHistory } from '@/lib/server/loginAudit';
 import type { AdminUserListItem, UserAccountStatus } from '@/lib/types';
 
 async function requireAdmin(request: NextRequest) {
@@ -38,18 +40,29 @@ export async function GET(request: NextRequest) {
   const validUsernames: string[] = [];
   const items: AdminUserListItem[] = [];
 
+  const records: StoredUserRecord[] = [];
   for (const rawName of index) {
     const uname = normalizeUsername(rawName);
     if (!uname) continue;
     const record = await kvGetJson<StoredUserRecord>(userKey(uname));
     if (!record) continue;
     validUsernames.push(record.username);
+    records.push(record);
+  }
+
+  const [loginHistories, adminLoginHistory] = await Promise.all([
+    Promise.all(records.map((rec) => getUserLoginHistory(rec.id))),
+    getUserLoginHistory(ADMIN_OWNER_ID),
+  ]);
+
+  records.forEach((record, idx) => {
     const pub = toPublicUser(record);
     items.push({
       ...pub,
       status: getEffectiveUserStatus(record),
+      loginHistory: loginHistories[idx] || [],
     });
-  }
+  });
 
   if (validUsernames.length !== index.length) {
     await saveUserIndex(validUsernames);
@@ -69,6 +82,7 @@ export async function GET(request: NextRequest) {
     adminProfile: {
       username: adminProfile?.username || admin.username,
       displayName: adminProfile?.displayName || admin.displayName,
+      loginHistory: adminLoginHistory,
     },
   });
 }
@@ -269,6 +283,7 @@ export async function DELETE(request: NextRequest) {
     if (existing) {
       await kvDelete(userKey(existing.username));
       await kvDelete(userDataKey(existing.id));
+      await deleteUserLoginHistory(existing.id);
     } else {
       await kvDelete(userKey(username));
     }

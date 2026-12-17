@@ -1,15 +1,15 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.13 (Admin `Mạng & Vercel` Internet Speed & Traffic Monitor) committed & pushed to `origin/main` (`npm test` 63/63 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified `GET /api/admin/metrics` HTTP `403` for guests & `200` for Admin, accurate monthly counters `0 B` segment / `238.6 KB` HLS / `230.5 KB` subtitle / `377 B` resolve after Phim4K Worker playback, live zero-Vercel speed test `20.71 Mbps`, Vercel ping `31 ms`, Worker `Online · 13 ms`, Reset `DELETE /api/admin/metrics` -> `0 B`, `0` page errors; `.env.local` and `.data/` gitignored).
+- **Status**: v2.14 (Per-Account Login IP & Device History in Admin) committed & pushed to `origin/main` (`npm test` 64/64 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified Admin login history showing `127.0.0.1 · Windows 10/11 · Chrome` + `Node CLI`, and simulated iPhone Safari login showing `113.161.42.88 · iPhone iOS 18.1 · Safari (Ho Chi Minh, VN)` in `[data-user-login-info]`, temporary test user deleted cleanly, `0` console/page errors; `.env.local` and `.data/` gitignored).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
-  - `npm test` -> `63/63` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `64/64` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
   - `src/app/api/proxy/hls/route.ts`, `src/lib/downloader.ts`, `src/components/{VideoPlayer,DownloadButton,BatchDownloadPanel}.tsx` — Zero-Vercel iOS Safari & Downloader Worker routing (`/api/proxy/hls` rewrites `proxySegments=1` segments to `SiteSettings.segmentProxyUrl` Worker; Safari native HLS routes directly via Worker or clean Embed; `downloadHlsEpisode` strips disguised PNG TS headers client-side and falls back to Worker).
-  - `src/lib/server/{db,trafficMetrics}.ts`, `src/app/api/admin/metrics/route.ts`, `src/app/api/proxy/{segment,hls,subtitle}/route.ts`, `src/app/api/resolve-stream/route.ts`, `src/components/AdminUsersDrawer.tsx` — Admin `Mạng & Vercel` tab (`kvIncrementFields`/`kvGetHashNumbers`, monthly `phimgop:metrics:vercel:YYYY-MM` counters across `segment`/`hls`/`subtitle`/`resolve`, Admin-only `GET`/`DELETE /api/admin/metrics`, zero-Vercel Cloudflare download speed test + Vercel/Worker latency diagnostics, 10 GB Hobby quota progress bar, and current browser tab `PerformanceResourceTiming` breakdown).
+  - `src/lib/server/loginAudit.ts`, `src/app/api/auth/{login,me}/route.ts`, `src/app/api/admin/users/route.ts`, `src/components/AdminUsersDrawer.tsx` — Per-account login IP, OS/browser device parser, & Vercel city/country audit (`phimgop:user:logins:<userId>`, capped at 10 newest entries, deduplicated by IP+device, 15-min throttled `/api/auth/me` session capture, Admin-only display inside user cards and Admin profile tab, and cascade cleanup via `deleteUserLoginHistory`).
   - `src/lib/qualityRank.ts`, `src/lib/streamResolver.ts`, `src/lib/sources/aggregator.ts`, `src/app/api/movie/route.ts`, `src/lib/types.ts`, `src/app/watch/[source]/[slug]/page.tsx`, `src/components/VideoPlayer.tsx` — Quality ranking + stream resolution/release-title parsers (`parseQualityRank`, `parseQualityFromResolution`, `parseQualityFromReleaseTitle`, `scoreMovieSourceRef`, `scoreSourceDetailMatch`, `sortSourceMatchesByBestQuality`, `pickBestSourceMatch`, `pickHighestHlsLevel`), parallel `.m3u8`/embed stream probing in `fetchUnifiedDetail` (`probeStreamQuality: !previewOnly`, cached 10 min via `apiCache`), default best-source auto-selection + `Tốt nhất` badge on Watch, and highest-resolution default `hls.startLevel`/`currentLevel`.
   - `src/lib/server/db.ts`, `src/lib/server/auth.ts`, `src/lib/server/publicSanitize.ts`, `src/app/api/auth/*`, `src/app/api/admin/{users,profile}/route.ts`, `src/app/api/settings/route.ts`, `src/app/api/user/data/route.ts`, `src/app/api/sources/global/route.ts` — Dual storage (`kvGetJson`/`kvSetJson`/`kvDelete` across Upstash Redis + local `.data/phimgop-db.json`), `HttpOnly` HMAC-SHA256 sessions, `pending`/`approved` public registration workflow, Admin user CRUD + self-profile override (`ADMIN_OVERRIDE_KEY`), global `SiteSettings` (`phimgop:global:settings` with `homeRowSort`: `random` | `imdb` | `year` | `name`), strict `canUserAccessPlayback` gate on `/api/movie`, `/api/resolve-stream`, and `/api/proxy/*`, and server-side RBAC stripping source names for non-admins.
   - `src/lib/homeDiscovery.ts`, `src/lib/sources/aggregator.ts`, `src/components/{AuthModal,AdminUsersDrawer,StoreProvider,Navbar,NetflixMovieRow,TopTrendingRail,SourcesDrawer,QuickViewModal,HoverTrailerOverlay}.tsx`, `src/app/{page,layout,browse/[category]/page,watch/[source]/[slug]/page,library/page}.tsx` — 39 Home sections (`top-imdb`, `oscar-winners`, `festival-awards`, `marvel-studios`, `dc-studios`, `studio-ghibli`, `disney-pixar`, `dreamworks`, `a24-studio`, `hong-kong`, `tvb-series`, `tv-shows`, countries/types, and all 20 `MOVIE_GENRES`), Netflix-grade format/release/short-special/season classifiers (`isSeriesMovie`, `isUnreleasedOrTrailer`, `isShortSpecial`, `limitSeriesSeasons`), `allocateUniqueHomeRows` with `±1`-year & season-alias dedup, `phim-bo`/`phim-le` purity, Admin 3-tab drawer, PhimGộp logo full reload, and Watch login-required gate.
@@ -44,11 +44,21 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Admin can now open `Mạng & Vercel` inside the Admin drawer to test real Internet speed and inspect Vercel proxy byte counters at any time.
+  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Every user account card and the Admin tab now display real login IPs, device names, locations, and timestamps.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.14 Account Login IP & Device History in Admin (Commit & Push)
+- **Files Touched**:
+  - `src/lib/types.ts`, `src/lib/server/loginAudit.ts`: Added `LoginDeviceRecord`, `extractClientIp`, `parseDeviceName`, `extractLoginMetaFromRequest`, `recordUserLoginDevice` (deduplicated by `ip + deviceName`, max 10 newest), `getUserLoginHistory`, and `deleteUserLoginHistory`.
+  - `src/app/api/auth/{login,me}/route.ts`: Recorded device + IP on every login (`login/route.ts`) and 15-minute throttled active session refreshes (`me/route.ts`).
+  - `src/app/api/admin/users/route.ts`: Returned `loginHistory` on every `AdminUserListItem` and `adminProfile.loginHistory` in `GET`; cleaned up `deleteUserLoginHistory` in `DELETE`.
+  - `src/components/AdminUsersDrawer.tsx`: Displayed IP, parsed device name, optional `(City, Country)`, timestamp, and login count on each user card (with expand/collapse for multiple devices) and inside the `Admin` tab (`[data-admin-login-history]`).
+  - `tests/v22-auth-rbac.test.ts`: Added `loginAudit` unit test (`64` total tests).
+- **Why / Root Cause**: Admin requested visibility into which IPs and devices have logged into each account (both regular users and Admin) directly inside the Admin drawer.
+- **Verification**: `npm test` (`64/64` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000`: verified `device_e2e_test` logged `113.161.42.88 · iPhone iOS 18.1 · Safari (Ho Chi Minh, VN)`, verified Admin tab showed `127.0.0.1 · Windows 10/11 · Chrome` + `Node CLI`, deleted `device_e2e_test` cleanly, `0` console/page errors.
 
 ### 2026-12-17 — v2.13b Fix Vercel Usage Dashboard Team URL (Commit & Push)
 - **Files Touched**:

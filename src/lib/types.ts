@@ -227,8 +227,19 @@ export interface PublicUser {
   createdAt: number;
 }
 
+export interface LoginDeviceRecord {
+  ip: string;
+  deviceName: string;
+  userAgent: string;
+  lastLoginAt: number;
+  loginCount: number;
+  country?: string;
+  city?: string;
+}
+
 export interface AdminUserListItem extends PublicUser {
   status: UserAccountStatus;
+  loginHistory?: LoginDeviceRecord[];
 }
 
 export type HomeRowSortMode = 'random' | 'imdb' | 'year' | 'name';

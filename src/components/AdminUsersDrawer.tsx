@@ -24,11 +24,26 @@ import { useStore } from './StoreProvider';
 import type {
   AdminUserListItem,
   HomeRowSortMode,
+  LoginDeviceRecord,
   PlaybackStrategy,
   PublicUser,
   StorageBackendMode,
   VercelTrafficMetrics,
 } from '@/lib/types';
+
+function formatLoginTime(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return '--';
+  try {
+    return new Date(ts).toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+    });
+  } catch {
+    return '--';
+  }
+}
 
 const VERCEL_HOBBY_ORIGIN_LIMIT_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 
@@ -143,6 +158,8 @@ export function AdminUsersDrawer() {
   const [adminUsername, setAdminUsername] = useState('');
   const [adminDisplayName, setAdminDisplayName] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
+  const [adminLoginHistory, setAdminLoginHistory] = useState<LoginDeviceRecord[]>([]);
+  const [expandedLoginUsers, setExpandedLoginUsers] = useState<Record<string, boolean>>({});
   const [workerUrlDraft, setWorkerUrlDraft] = useState('');
 
   const [vercelMetrics, setVercelMetrics] = useState<VercelTrafficMetrics | null>(null);
@@ -364,7 +381,11 @@ export function AdminUsersDrawer() {
       const res = await fetch('/api/admin/users', { cache: 'no-store' });
       const json = (await res.json().catch(() => ({}))) as {
         users?: AdminUserListItem[];
-        adminProfile?: { username: string; displayName: string };
+        adminProfile?: {
+          username: string;
+          displayName: string;
+          loginHistory?: LoginDeviceRecord[];
+        };
         error?: string;
       };
       if (!res.ok) {
@@ -374,6 +395,7 @@ export function AdminUsersDrawer() {
       if (json.adminProfile) {
         setAdminUsername(json.adminProfile.username);
         setAdminDisplayName(json.adminProfile.displayName);
+        setAdminLoginHistory(json.adminProfile.loginHistory || []);
       }
     } catch (err) {
       setNotice({
@@ -1006,6 +1028,62 @@ export function AdminUsersDrawer() {
                           </div>
                         </div>
 
+                        <div
+                          data-user-login-info={item.username}
+                          className="rounded-lg border border-cinema-border/60 bg-cinema-surface/50 px-2.5 py-2 text-[11px] space-y-1"
+                        >
+                          {item.loginHistory && item.loginHistory.length > 0 ? (
+                            <>
+                              {(expandedLoginUsers[item.id]
+                                ? item.loginHistory
+                                : item.loginHistory.slice(0, 1)
+                              ).map((dev, devIdx) => (
+                                <div
+                                  key={`${dev.ip}-${dev.deviceName}-${devIdx}`}
+                                  className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5"
+                                >
+                                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                    <span className="rounded bg-cinema-bg px-1.5 py-0.5 font-mono text-[10px] text-cinema-gold">
+                                      {dev.ip}
+                                    </span>
+                                    <span className="truncate font-medium text-cinema-text">
+                                      {dev.deviceName}
+                                    </span>
+                                    {(dev.city || dev.country) && (
+                                      <span className="text-[10px] text-cinema-muted">
+                                        ({[dev.city, dev.country].filter(Boolean).join(', ')})
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="font-mono text-[10px] text-cinema-muted">
+                                    {formatLoginTime(dev.lastLoginAt)} · {dev.loginCount} lần
+                                  </span>
+                                </div>
+                              ))}
+                              {item.loginHistory.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedLoginUsers((prev) => ({
+                                      ...prev,
+                                      [item.id]: !prev[item.id],
+                                    }))
+                                  }
+                                  className="text-[10px] font-semibold text-cinema-gold hover:underline"
+                                >
+                                  {expandedLoginUsers[item.id]
+                                    ? 'Thu gọn thiết bị'
+                                    : `Xem thêm ${item.loginHistory.length - 1} thiết bị/IP khác`}
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-cinema-muted">
+                              Chưa ghi nhận thiết bị / IP đăng nhập
+                            </span>
+                          )}
+                        </div>
+
                         {isEditing && (
                           <div className="space-y-2.5 border-t border-cinema-border/70 pt-3">
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1574,6 +1652,46 @@ export function AdminUsersDrawer() {
                 )}
                 <span>Lưu thông tin Admin</span>
               </button>
+
+              <div
+                data-admin-login-history="true"
+                className="border-t border-cinema-border/70 pt-3.5 space-y-2"
+              >
+                <p className="text-xs font-bold text-cinema-text">
+                  Thiết bị &amp; IP từng đăng nhập Admin ({adminLoginHistory.length})
+                </p>
+                {adminLoginHistory.length === 0 ? (
+                  <p className="text-[11px] text-cinema-muted">
+                    Chưa ghi nhận lần đăng nhập nào.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {adminLoginHistory.map((dev, idx) => (
+                      <div
+                        key={`${dev.ip}-${dev.deviceName}-${idx}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cinema-border/70 bg-cinema-surface/60 px-2.5 py-2 text-[11px]"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="rounded bg-cinema-bg px-1.5 py-0.5 font-mono text-[10px] text-cinema-gold">
+                            {dev.ip}
+                          </span>
+                          <span className="font-medium text-cinema-text">
+                            {dev.deviceName}
+                          </span>
+                          {(dev.city || dev.country) && (
+                            <span className="text-[10px] text-cinema-muted">
+                              ({[dev.city, dev.country].filter(Boolean).join(', ')})
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-[10px] text-cinema-muted">
+                          {formatLoginTime(dev.lastLoginAt)} · {dev.loginCount} lần
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </form>
           )}
         </div>

@@ -28,6 +28,14 @@ import {
   recordVercelTraffic,
   resetMonthlyVercelTraffic,
 } from '../src/lib/server/trafficMetrics';
+import {
+  deleteUserLoginHistory,
+  extractClientIp,
+  getUserLoginHistory,
+  parseDeviceName,
+  recordUserLoginDevice,
+} from '../src/lib/server/loginAudit';
+import type { NextRequest } from 'next/server';
 import type { UnifiedMovie, UnifiedMovieDetail } from '../src/lib/types';
 
 test('password hashing & scrypt verification validate matching passwords only', () => {
@@ -266,4 +274,69 @@ test('trafficMetrics records, aggregates, formats, and resets monthly Vercel pro
   const afterReset = await resetMonthlyVercelTraffic(testMonth);
   assert.equal(afterReset.totalProxyRequests, 0);
   assert.equal(afterReset.totalProxyBytes, 0);
+});
+
+test('loginAudit extracts IP, parses device names, deduplicates and throttles device history', async () => {
+  const ipHeaders = new Headers({ 'x-forwarded-for': '113.161.42.88, 10.0.0.1' });
+  assert.equal(extractClientIp(ipHeaders), '113.161.42.88');
+  assert.equal(extractClientIp(new Headers({ 'x-real-ip': '::ffff:14.231.12.9' })), '14.231.12.9');
+  assert.equal(extractClientIp(new Headers({ 'x-real-ip': '::1' })), '127.0.0.1');
+
+  assert.equal(
+    parseDeviceName(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
+    ),
+    'iPhone iOS 18.1 · Safari'
+  );
+  assert.equal(
+    parseDeviceName(
+      'Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
+    ),
+    'Android 14 SM-S918B · Chrome'
+  );
+  assert.equal(
+    parseDeviceName(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0'
+    ),
+    'Windows 10/11 · Edge'
+  );
+
+  const testUid = 'usr_test_login_audit_999';
+  await deleteUserLoginHistory(testUid);
+
+  const makeMockReq = (ip: string, ua: string, city?: string) =>
+    ({
+      headers: new Headers({
+        'x-forwarded-for': ip,
+        'user-agent': ua,
+        ...(city ? { 'x-vercel-ip-city': encodeURIComponent(city), 'x-vercel-ip-country': 'VN' } : {}),
+      }),
+    }) as unknown as NextRequest;
+
+  const iphoneUa =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile Safari/604.1';
+  const winUa =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
+
+  await recordUserLoginDevice(testUid, makeMockReq('113.161.42.88', iphoneUa, 'Ho Chi Minh'));
+  // Throttled duplicate from /api/auth/me within 15 min should not increment count
+  await recordUserLoginDevice(testUid, makeMockReq('113.161.42.88', iphoneUa), {
+    throttleMs: 15 * 60 * 1000,
+  });
+  let hist = await getUserLoginHistory(testUid);
+  assert.equal(hist.length, 1);
+  assert.equal(hist[0].loginCount, 1);
+  assert.equal(hist[0].city, 'Ho Chi Minh');
+
+  // Unthrottled explicit login from same device increments count to 2
+  await recordUserLoginDevice(testUid, makeMockReq('113.161.42.88', iphoneUa));
+  // Explicit login from a second device adds a second entry
+  await recordUserLoginDevice(testUid, makeMockReq('14.231.99.1', winUa));
+  hist = await getUserLoginHistory(testUid);
+  assert.equal(hist.length, 2);
+  assert.equal(hist[0].ip, '14.231.99.1');
+  assert.equal(hist[1].loginCount, 2);
+
+  await deleteUserLoginHistory(testUid);
+  assert.deepEqual(await getUserLoginHistory(testUid), []);
 });
