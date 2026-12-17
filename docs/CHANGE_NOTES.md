@@ -1,13 +1,14 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.17 (Subtitle-Synchronized Live Dubbing / `Thuyết minh` via Dual-Engine Web Speech + `/api/proxy/tts`) committed & pushed to `origin/main` (`npm test` 69/69 pass, `npm run build` exit 0; unauthenticated `GET /api/proxy/tts` confirmed HTTP `401`; live E2E on `http://localhost:3000` with local Worker `8787` verified `Nghe thử` & advancing Phim4K playback `4:21 -> 4:54` firing HTTP `200` `audio/mpeg` cues with live `[data-dubbing-status]` updates, zero HLS reload, and clean OFF persistence; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
+- **Status**: v2.18 (Live `ak-1748` Vercel Monitor & Automatic `> 0 MB` Alert System) committed & pushed to `origin/main` (`npm test` 69/69 pass, `npm run build` exit 0; unauthenticated `GET /api/admin/metrics` confirmed HTTP `403`; live E2E on `http://localhost:3000` verified when proxy bytes hit `4.15 MB`, Navbar `[data-navbar-vercel-alert]` badge, Account dropdown `>0MB` tag, pulsing `Mạng & Vercel` tab dot, and top `[data-vercel-over-zero-alert]` banner appeared immediately, `[data-vercel-team-card]` linked `https://vercel.com/ak-1748` / `Usage` / `Deployments` alongside all 6 proxy route counters & 15s auto-watch/Notification toggles, and `Reset` cleared everything cleanly back to `0 B` with zero console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
   - `npm test` -> `69/69` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
+  - `src/lib/server/trafficMetrics.ts`, `src/app/api/admin/metrics/route.ts`, `src/app/api/proxy/{tts,translate}/route.ts`, `src/components/{StoreProvider,Navbar,AdminUsersDrawer}.tsx`, `src/lib/types.ts` — Full 6-route Vercel proxy byte tracking (`segment`, `hls`, `subtitle`, `tts`, `translate`, `resolve`), `https://vercel.com/ak-1748` team/deploy monitor (`VERCEL_API_TOKEN` optional + direct links), 30s/15s background polling, optional browser Notification alerts, and Navbar + Admin `> 0 MB` warning badges/banner.
   - `src/lib/subtitleSpeech.ts`, `src/app/api/proxy/tts/route.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Dual-engine subtitle dubbing (`Thuyết minh` toggle + panel, auto-synced via `<video>` `timeupdate`, Web Speech API `speechSynthesis` for native voices with automatic fallback to `canUserAccessPlayback`-gated `GET /api/proxy/tts` serving Google TTS `audio/mpeg` without `Referer`, adaptive rate `computeAdaptiveSpeechRate`, bilingual first-line extraction, and automatic movie audio ducking).
   - `src/lib/subtitleStyle.ts`, `src/app/globals.css`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Persisted `PlayerPrefs.subtitleStyle` (`12–44px` size, 6 fonts, text color + swatches, background color + `0–100%` opacity, `none`/`shadow`/`thin`/`thick` border + edge color, `B`/`I`/`U`), live preview + reset panel (`Kiểu chữ`), and 8 CSS custom properties bound to `video::cue`.
   - `src/lib/subtitleTranslate.ts`, `src/app/api/proxy/translate/route.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — 3-tier resilient subtitle translator (`google-direct` -> `POST /api/proxy/translate` -> browser-direct `api.mymemory.translated.net` `<= 400`-char chunks, `0 B` Vercel for direct & MyMemory), `translatedLinesCacheRef` caching, and `useMemo`-driven zero-network `Song ngữ` toggling (`buildVttFromTranslatedLines`), enabled by default (`autoTranslateSub: true`, `translateSubTarget: 'vi'`).
@@ -47,11 +48,22 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Users can enable **`Thuyết minh`** in the HLS player toolbar to have existing or Google-translated subtitles spoken aloud in sync with movie playback and automatic original-audio ducking.
+  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Admin sees instant Navbar & drawer alerts whenever Vercel proxy traffic exceeds `0 MB`, and optional `VERCEL_API_TOKEN` in Vercel env enables live deployment status cards inside `ak-1748`.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.18 Live `ak-1748` Vercel Monitor & Automatic `> 0 MB` Alert System (Commit & Push)
+- **Files Touched**:
+  - `src/lib/types.ts`, `src/lib/server/trafficMetrics.ts`: Extended `TrafficCategory` & `VercelTrafficMetrics` with `ttsRequests`/`ttsBytes` and `translateRequests`/`translateBytes` summed into `totalProxyBytes`/`totalProxyRequests`; added `VercelDeploymentSummary` and `VercelAccountMonitorSnapshot`.
+  - `src/app/api/proxy/{tts,translate}/route.ts`: Recorded exact response byte counts for `/api/proxy/tts` and `/api/proxy/translate` via `recordVercelTraffic`.
+  - `src/app/api/admin/metrics/route.ts`: Added `fetchVercelTeamMonitor()` targeting `VERCEL_TEAM_SLUG` (`ak-1748`) and optional `VERCEL_API_TOKEN` (live last-5 deployments), plus `alertOverZero` and `segmentOverZero` flags.
+  - `src/components/{StoreProvider,Navbar}.tsx`: Added Admin-only 30s polling (`vercelMetricsAlert`) and pulsing Navbar + dropdown `> 0 MB` warning pill gated by `hydrated && isAdmin`.
+  - `src/components/AdminUsersDrawer.tsx`: Loaded metrics immediately on drawer open, rendered dismissible `[data-vercel-over-zero-alert]` banner with `Xem Mạng & Vercel` + `Reset về 0 B`, added pulsing tab dot, `Tự theo dõi: 15s`, optional browser `Notification`, `[data-vercel-team-card]` (`https://vercel.com/ak-1748`), and all 6 proxy route rows.
+  - `tests/v22-auth-rbac.test.ts`: Extended `trafficMetrics` test to cover `'tts'` and `'translate'` aggregation (`69` total tests).
+- **Why / Root Cause**: Admin wanted live tracking of `https://vercel.com/ak-1748` inside the Admin dashboard plus immediate warnings whenever Vercel bandwidth rises above `0 MB`.
+- **Verification**: `npm test` (`69/69` pass), `npm run build` (exit 0), unauthenticated `GET /api/admin/metrics` returned HTTP `403`, and live E2E on `http://localhost:3000`: verified Navbar `4.2 MB` alert badge, Admin top banner (`4.15 MB / 29 req`), `ak-1748` card links & 6-route breakdown, 15s auto-watch toggle, and clean `Reset` returning all alerts and counters to `0 B`.
 
 ### 2026-12-17 — v2.17 Live Subtitle Dubbing (`Thuyết minh` via Dual-Engine Web Speech + `/api/proxy/tts`) (Commit & Push)
 - **Files Touched**:

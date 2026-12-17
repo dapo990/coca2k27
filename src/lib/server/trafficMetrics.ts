@@ -1,7 +1,13 @@
 import { kvDelete, kvGetHashNumbers, kvGetJson, kvIncrementFields, kvSetJson } from './db';
 import type { VercelTrafficMetrics } from '@/lib/types';
 
-export type TrafficCategory = 'segment' | 'hls' | 'subtitle' | 'resolve';
+export type TrafficCategory =
+  | 'segment'
+  | 'hls'
+  | 'subtitle'
+  | 'resolve'
+  | 'tts'
+  | 'translate';
 
 const METRICS_KEY_PREFIX = 'phimgop:metrics:vercel:';
 const META_UPDATED_SUFFIX = ':updated';
@@ -64,6 +70,10 @@ export async function getMonthlyVercelTraffic(
   const subtitleBytes = h.subtitleBytes || 0;
   const resolveRequests = h.resolveRequests || 0;
   const resolveBytes = h.resolveBytes || 0;
+  const ttsRequests = h.ttsRequests || 0;
+  const ttsBytes = h.ttsBytes || 0;
+  const translateRequests = h.translateRequests || 0;
+  const translateBytes = h.translateBytes || 0;
 
   let updatedAt = 0;
   if (typeof updatedAtRaw === 'number' && Number.isFinite(updatedAtRaw)) {
@@ -80,9 +90,24 @@ export async function getMonthlyVercelTraffic(
     subtitleBytes,
     resolveRequests,
     resolveBytes,
-    totalProxyBytes: segmentBytes + hlsBytes + subtitleBytes + resolveBytes,
+    ttsRequests,
+    ttsBytes,
+    translateRequests,
+    translateBytes,
+    totalProxyBytes:
+      segmentBytes +
+      hlsBytes +
+      subtitleBytes +
+      resolveBytes +
+      ttsBytes +
+      translateBytes,
     totalProxyRequests:
-      segmentRequests + hlsRequests + subtitleRequests + resolveRequests,
+      segmentRequests +
+      hlsRequests +
+      subtitleRequests +
+      resolveRequests +
+      ttsRequests +
+      translateRequests,
     updatedAt,
   };
 }

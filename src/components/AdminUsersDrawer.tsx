@@ -1,8 +1,11 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
+  Bell,
+  BellOff,
   Check,
   Clock,
   Edit3,
@@ -28,6 +31,7 @@ import type {
   PlaybackStrategy,
   PublicUser,
   StorageBackendMode,
+  VercelAccountMonitorSnapshot,
   VercelTrafficMetrics,
 } from '@/lib/types';
 
@@ -134,6 +138,7 @@ export function AdminUsersDrawer() {
     isUsersDrawerOpen,
     setUsersDrawerOpen,
     refreshPendingUsersCount,
+    refreshVercelMetricsAlert,
     siteSettings,
     updateSiteSettings,
   } = useStore();
@@ -163,8 +168,13 @@ export function AdminUsersDrawer() {
   const [workerUrlDraft, setWorkerUrlDraft] = useState('');
 
   const [vercelMetrics, setVercelMetrics] = useState<VercelTrafficMetrics | null>(null);
+  const [vercelTeam, setVercelTeam] = useState<VercelAccountMonitorSnapshot | null>(null);
   const [metricsStorageMode, setMetricsStorageMode] = useState<StorageBackendMode | null>(null);
   const [metricsLoading, setMetricsLoading] = useState(false);
+  const [autoWatchMetrics, setAutoWatchMetrics] = useState(true);
+  const [browserNotifyEnabled, setBrowserNotifyEnabled] = useState(false);
+  const [dismissedAlertBytes, setDismissedAlertBytes] = useState<number | null>(null);
+  const lastNotifiedBytesRef = useRef<number>(0);
   const [speedRunning, setSpeedRunning] = useState(false);
   const [speedResult, setSpeedResult] = useState<SpeedDiagnosticsResult | null>(null);
   const [browserNet, setBrowserNet] = useState<BrowserSessionTraffic | null>(null);
@@ -246,30 +256,55 @@ export function AdminUsersDrawer() {
     });
   }, [siteSettings.segmentProxyUrl]);
 
-  const loadVercelMetrics = useCallback(async () => {
-    setMetricsLoading(true);
-    try {
-      const res = await fetch('/api/admin/metrics', { cache: 'no-store' });
-      const json = (await res.json().catch(() => ({}))) as {
-        metrics?: VercelTrafficMetrics;
-        storageMode?: StorageBackendMode;
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(json.error || 'Không tải được thống kê Vercel');
+  const loadVercelMetrics = useCallback(
+    async (silent = false) => {
+      if (!silent) setMetricsLoading(true);
+      try {
+        const res = await fetch('/api/admin/metrics', { cache: 'no-store' });
+        const json = (await res.json().catch(() => ({}))) as {
+          metrics?: VercelTrafficMetrics;
+          vercelTeam?: VercelAccountMonitorSnapshot;
+          storageMode?: StorageBackendMode;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(json.error || 'Không tải được thống kê Vercel');
+        }
+        if (json.metrics) {
+          setVercelMetrics(json.metrics);
+          if (
+            browserNotifyEnabled &&
+            json.metrics.totalProxyBytes > 0 &&
+            json.metrics.totalProxyBytes > lastNotifiedBytesRef.current &&
+            typeof window !== 'undefined' &&
+            'Notification' in window &&
+            Notification.permission === 'granted'
+          ) {
+            lastNotifiedBytesRef.current = json.metrics.totalProxyBytes;
+            new Notification('Cảnh báo lưu lượng Vercel vượt 0 MB', {
+              body: `Tổng qua Vercel (${json.metrics.month}): ${formatByteSize(
+                json.metrics.totalProxyBytes
+              )} (Segment: ${formatByteSize(json.metrics.segmentBytes)})`,
+            });
+          }
+        }
+        if (json.vercelTeam) setVercelTeam(json.vercelTeam);
+        if (json.storageMode) setMetricsStorageMode(json.storageMode);
+        captureBrowserTraffic();
+        void refreshVercelMetricsAlert();
+      } catch (err) {
+        if (!silent) {
+          setNotice({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Lỗi tải thống kê lưu lượng Vercel',
+          });
+        }
+      } finally {
+        if (!silent) setMetricsLoading(false);
       }
-      if (json.metrics) setVercelMetrics(json.metrics);
-      if (json.storageMode) setMetricsStorageMode(json.storageMode);
-      captureBrowserTraffic();
-    } catch (err) {
-      setNotice({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Lỗi tải thống kê lưu lượng Vercel',
-      });
-    } finally {
-      setMetricsLoading(false);
-    }
-  }, [captureBrowserTraffic]);
+    },
+    [browserNotifyEnabled, captureBrowserTraffic, refreshVercelMetricsAlert]
+  );
 
   const runSpeedDiagnostics = useCallback(async () => {
     setNotice(null);
@@ -358,12 +393,17 @@ export function AdminUsersDrawer() {
       const res = await fetch('/api/admin/metrics', { method: 'DELETE' });
       const json = (await res.json().catch(() => ({}))) as {
         metrics?: VercelTrafficMetrics;
+        vercelTeam?: VercelAccountMonitorSnapshot;
         error?: string;
       };
       if (!res.ok) {
         throw new Error(json.error || 'Không đặt lại được bộ đếm');
       }
       if (json.metrics) setVercelMetrics(json.metrics);
+      if (json.vercelTeam) setVercelTeam(json.vercelTeam);
+      lastNotifiedBytesRef.current = 0;
+      setDismissedAlertBytes(null);
+      void refreshVercelMetricsAlert();
       setNotice({ type: 'ok', text: 'Đã đặt lại bộ đếm lưu lượng tháng về 0 B.' });
     } catch (err) {
       setNotice({
@@ -415,20 +455,29 @@ export function AdminUsersDrawer() {
     setAdminPassword('');
     setWorkerUrlDraft(siteSettings.segmentProxyUrl || '');
     loadUsers();
+    void loadVercelMetrics(true);
   }, [
     isUsersDrawerOpen,
     isAdmin,
     loadUsers,
+    loadVercelMetrics,
     user?.displayName,
     user?.username,
     siteSettings.segmentProxyUrl,
   ]);
 
   useEffect(() => {
-    if (isUsersDrawerOpen && isAdmin && tab === 'network') {
-      loadVercelMetrics();
-    }
-  }, [isUsersDrawerOpen, isAdmin, tab, loadVercelMetrics]);
+    if (!isUsersDrawerOpen || !isAdmin || tab !== 'network') return;
+    void loadVercelMetrics(false);
+    if (!autoWatchMetrics) return;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      void loadVercelMetrics(true);
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [isUsersDrawerOpen, isAdmin, tab, autoWatchMetrics, loadVercelMetrics]);
 
   if (!isUsersDrawerOpen || !isAdmin) return null;
 
@@ -794,6 +843,16 @@ export function AdminUsersDrawer() {
           >
             <Activity className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">Mạng &amp; Vercel</span>
+            {vercelMetrics && vercelMetrics.totalProxyBytes > 0 && (
+              <span
+                aria-label="Cảnh báo lưu lượng Vercel vượt 0 MB"
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  vercelMetrics.segmentBytes > 0
+                    ? 'bg-cinema-crimson animate-pulse'
+                    : 'bg-amber-400 animate-pulse'
+                }`}
+              />
+            )}
           </button>
           <button
             type="button"
@@ -813,6 +872,66 @@ export function AdminUsersDrawer() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {vercelMetrics &&
+            vercelMetrics.totalProxyBytes > 0 &&
+            dismissedAlertBytes !== vercelMetrics.totalProxyBytes && (
+              <div
+                data-vercel-over-zero-alert="true"
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  vercelMetrics.segmentBytes > 0
+                    ? 'border-cinema-crimson/60 bg-cinema-crimson/15 text-red-200'
+                    : 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                }`}
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold">
+                      Cảnh báo: Lưu lượng qua Vercel đã vượt 0 MB (
+                      {formatByteSize(vercelMetrics.totalProxyBytes)} /{' '}
+                      {vercelMetrics.totalProxyRequests} req)
+                    </p>
+                    <p className="text-[11px] opacity-90">
+                      {vercelMetrics.segmentBytes > 0
+                        ? `Cảnh báo nặng: có ${formatByteSize(
+                            vercelMetrics.segmentBytes
+                          )} phân đoạn video qua Vercel! Kiểm tra Cloudflare Worker.`
+                        : `Đang phát sinh ${formatByteSize(
+                            vercelMetrics.totalProxyBytes
+                          )} qua proxy phụ/API (phân đoạn video: 0 B).`}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {tab !== 'network' && (
+                    <button
+                      type="button"
+                      onClick={() => setTab('network')}
+                      className="rounded-lg bg-cinema-gold px-2.5 py-1 text-[11px] font-bold text-cinema-bg hover:bg-cinema-goldHover"
+                    >
+                      Xem Mạng &amp; Vercel
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busyKey === 'reset-metrics'}
+                    onClick={handleResetVercelMetrics}
+                    className="rounded-lg border border-white/25 bg-black/30 px-2.5 py-1 text-[11px] font-semibold hover:bg-black/50 disabled:opacity-60"
+                  >
+                    Reset về 0 B
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedAlertBytes(vercelMetrics.totalProxyBytes)}
+                    aria-label="Ẩn cảnh báo lưu lượng"
+                    className="rounded-lg p-1 opacity-80 hover:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
           {notice && (
             <div
               className={`rounded-xl border px-3.5 py-2.5 text-xs ${
@@ -1425,7 +1544,7 @@ export function AdminUsersDrawer() {
                 </div>
               </div>
 
-              {/* Section B: Persistent Monthly Vercel Proxy Counters */}
+              {/* Section B: Persistent Monthly Vercel Proxy Counters + ak-1748 Monitor */}
               <div className="rounded-xl border border-cinema-border bg-cinema-bg/70 p-4 space-y-3.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="space-y-0.5">
@@ -1433,14 +1552,63 @@ export function AdminUsersDrawer() {
                       Lưu lượng đi qua Vercel ({vercelMetrics?.month || 'Tháng này'})
                     </h3>
                     <p className="text-[11px] text-cinema-muted">
-                      Bộ đếm lưu lượng thực tế qua các route proxy của app (lưu {metricsStorageMode === 'redis' ? 'Upstash Redis' : 'local DB'}).
+                      Bộ đếm lưu lượng thực tế qua các route proxy của app (lưu{' '}
+                      {metricsStorageMode === 'redis' ? 'Upstash Redis' : 'local DB'}).
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-auto-watch-metrics-btn="true"
+                      onClick={() => setAutoWatchMetrics((v) => !v)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium ${
+                        autoWatchMetrics
+                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                          : 'border-cinema-border bg-cinema-surface text-cinema-muted'
+                      }`}
+                    >
+                      <span>{autoWatchMetrics ? 'Tự theo dõi: 15s' : 'Tự theo dõi: Tắt'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-browser-notify-btn="true"
+                      onClick={async () => {
+                        if (browserNotifyEnabled) {
+                          setBrowserNotifyEnabled(false);
+                          return;
+                        }
+                        if (typeof window !== 'undefined' && 'Notification' in window) {
+                          const perm =
+                            Notification.permission === 'granted'
+                              ? 'granted'
+                              : await Notification.requestPermission();
+                          if (perm === 'granted') {
+                            setBrowserNotifyEnabled(true);
+                            return;
+                          }
+                        }
+                        setNotice({
+                          type: 'err',
+                          text: 'Trình duyệt chưa cấp quyền Thông báo hoặc không hỗ trợ Notification.',
+                        });
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium ${
+                        browserNotifyEnabled
+                          ? 'border-cinema-gold/50 bg-cinema-gold/15 text-cinema-gold'
+                          : 'border-cinema-border bg-cinema-surface text-cinema-muted hover:text-cinema-text'
+                      }`}
+                    >
+                      {browserNotifyEnabled ? (
+                        <Bell className="h-3 w-3" />
+                      ) : (
+                        <BellOff className="h-3 w-3" />
+                      )}
+                      <span>{browserNotifyEnabled ? 'Báo trình duyệt: Bật' : 'Thông báo'}</span>
+                    </button>
                     <button
                       type="button"
                       disabled={metricsLoading}
-                      onClick={loadVercelMetrics}
+                      onClick={() => void loadVercelMetrics(false)}
                       className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-surface px-2.5 py-1.5 text-[11px] font-medium text-cinema-text hover:border-cinema-gold disabled:opacity-60"
                     >
                       <RefreshCw className={`h-3 w-3 ${metricsLoading ? 'animate-spin' : ''}`} />
@@ -1458,6 +1626,94 @@ export function AdminUsersDrawer() {
                   </div>
                 </div>
 
+                {/* Vercel Team ak-1748 Direct Monitor Card */}
+                <div
+                  data-vercel-team-card="true"
+                  className="rounded-xl border border-cinema-border/80 bg-cinema-surface/70 p-3 space-y-2.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <p className="font-bold text-cinema-text">
+                        Vercel Team: <span className="text-cinema-gold">{vercelTeam?.teamSlug || 'ak-1748'}</span>
+                      </p>
+                      <p className="text-[11px] text-cinema-muted">
+                        {vercelTeam?.apiConnected
+                          ? `Đã kết nối Vercel API · ${vercelTeam.deployments.length} bản deploy gần nhất`
+                          : 'Theo dõi tức thì qua bộ đếm server + liên kết trực tiếp bảng điều khiển Vercel'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <a
+                        href={vercelTeam?.dashboardUrl || 'https://vercel.com/ak-1748'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-bg px-2.5 py-1 text-[11px] font-semibold text-cinema-text hover:border-cinema-gold hover:text-cinema-gold"
+                      >
+                        <span>ak-1748</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                      <a
+                        href={vercelTeam?.usageUrl || 'https://vercel.com/ak-1748/~/usage'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-cinema-gold/40 bg-cinema-gold/10 px-2.5 py-1 text-[11px] font-bold text-cinema-gold hover:bg-cinema-gold hover:text-cinema-bg transition-colors"
+                      >
+                        <span>Usage</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                      <a
+                        href={
+                          vercelTeam?.deploymentsUrl ||
+                          'https://vercel.com/ak-1748/~/deployments'
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-bg px-2.5 py-1 text-[11px] font-semibold text-cinema-text hover:border-cinema-gold hover:text-cinema-gold"
+                      >
+                        <span>Deployments</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  </div>
+
+                  {vercelTeam?.apiConnected && vercelTeam.deployments.length > 0 ? (
+                    <div className="divide-y divide-cinema-border/50 rounded-lg border border-cinema-border/60 bg-cinema-bg/60">
+                      {vercelTeam.deployments.map((dep) => (
+                        <div
+                          key={dep.uid}
+                          className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                dep.state === 'READY'
+                                  ? 'bg-emerald-500/15 text-emerald-400'
+                                  : dep.state === 'ERROR'
+                                    ? 'bg-cinema-crimson/20 text-cinema-crimson'
+                                    : 'bg-amber-500/20 text-amber-300'
+                              }`}
+                            >
+                              {dep.state}
+                            </span>
+                            <span className="truncate text-cinema-text">
+                              {dep.commitMessage || dep.name}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[10px] text-cinema-muted">
+                            {formatLoginTime(dep.created)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-cinema-muted">
+                      {vercelTeam?.apiError
+                        ? `Lỗi Vercel API: ${vercelTeam.apiError}`
+                        : 'Muốn xem thêm trạng thái từng bản deploy ngay tại đây, thêm biến VERCEL_API_TOKEN trên Vercel Environment Variables.'}
+                    </p>
+                  )}
+                </div>
+
                 {vercelMetrics ? (
                   <>
                     <div className="space-y-1.5">
@@ -1467,17 +1723,21 @@ export function AdminUsersDrawer() {
                         </span>
                         <span
                           data-vercel-segment-status={
-                            vercelMetrics.segmentRequests === 0 ? 'safe' : 'warning'
+                            vercelMetrics.totalProxyBytes === 0 ? 'safe' : 'warning'
                           }
                           className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                            vercelMetrics.segmentRequests === 0
+                            vercelMetrics.totalProxyBytes === 0
                               ? 'bg-emerald-500/15 text-emerald-400'
-                              : 'bg-amber-500/20 text-amber-300'
+                              : vercelMetrics.segmentBytes > 0
+                                ? 'bg-cinema-crimson/20 text-red-200'
+                                : 'bg-amber-500/20 text-amber-300'
                           }`}
                         >
-                          {vercelMetrics.segmentRequests === 0
-                            ? 'An toàn · 0 B video qua Vercel'
-                            : `Có ${formatByteSize(vercelMetrics.segmentBytes)} video qua Vercel`}
+                          {vercelMetrics.totalProxyBytes === 0
+                            ? 'An toàn · 0 B qua Vercel'
+                            : vercelMetrics.segmentBytes > 0
+                              ? `Cảnh báo >0 MB · ${formatByteSize(vercelMetrics.segmentBytes)} video`
+                              : `Vượt 0 MB · Tổng ${formatByteSize(vercelMetrics.totalProxyBytes)}`}
                         </span>
                       </div>
                       <div className="h-2 w-full overflow-hidden rounded-full bg-cinema-surface">
@@ -1522,6 +1782,18 @@ export function AdminUsersDrawer() {
                           reqs: vercelMetrics.subtitleRequests,
                           bytes: vercelMetrics.subtitleBytes,
                           highlight: 'neutral',
+                        },
+                        {
+                          label: 'Thuyết minh TTS (/api/proxy/tts)',
+                          reqs: vercelMetrics.ttsRequests || 0,
+                          bytes: vercelMetrics.ttsBytes || 0,
+                          highlight: (vercelMetrics.ttsBytes || 0) > 0 ? 'warn' : 'ok',
+                        },
+                        {
+                          label: 'Dịch dự phòng (/api/proxy/translate)',
+                          reqs: vercelMetrics.translateRequests || 0,
+                          bytes: vercelMetrics.translateBytes || 0,
+                          highlight: (vercelMetrics.translateBytes || 0) > 0 ? 'warn' : 'ok',
                         },
                         {
                           label: 'Tách link HLS (/api/resolve-stream)',

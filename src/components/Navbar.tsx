@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  AlertTriangle,
   Bookmark,
   Clapperboard,
   Download,
@@ -57,6 +58,7 @@ export function Navbar() {
     isUsersDrawerOpen,
     setUsersDrawerOpen,
     pendingUsersCount,
+    vercelMetricsAlert,
   } = useStore();
 
   const [query, setQuery] = useState('');
@@ -76,6 +78,17 @@ export function Navbar() {
 
   const enabledCount = sources.filter((s) => s.enabled).length;
   const showChristmas = hydrated && prefs.christmasTheme;
+  const vercelOverZero =
+    hydrated &&
+    isAdmin &&
+    Boolean(vercelMetricsAlert && vercelMetricsAlert.totalProxyBytes > 0);
+  const formatNavbarBytes = (bytes: number) => {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  };
   const isWatchRoute = (pathname || '').startsWith('/watch/');
   const isSearchPage = pathname === '/search';
   const isDesktopOverlayOpen =
@@ -493,6 +506,22 @@ export function Navbar() {
                       {pendingUsersCount}
                     </span>
                   )}
+                  {vercelOverZero && vercelMetricsAlert && (
+                    <span
+                      data-navbar-vercel-alert="true"
+                      title={`Cảnh báo lưu lượng qua Vercel đã vượt 0 MB (${formatNavbarBytes(
+                        vercelMetricsAlert.totalProxyBytes
+                      )})`}
+                      className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-black text-white ${
+                        vercelMetricsAlert.segmentBytes > 0
+                          ? 'bg-cinema-crimson animate-pulse'
+                          : 'bg-amber-600'
+                      }`}
+                    >
+                      <AlertTriangle className="h-2.5 w-2.5" />
+                      <span>{formatNavbarBytes(vercelMetricsAlert.totalProxyBytes)}</span>
+                    </span>
+                  )}
                 </button>
 
                 {accountMenuOpen && (
@@ -524,11 +553,18 @@ export function Navbar() {
                             <Users className="h-3.5 w-3.5" />
                             <span>Tài khoản &amp; Cài đặt</span>
                           </span>
-                          {pendingUsersCount > 0 && (
-                            <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-cinema-bg">
-                              {pendingUsersCount}
-                            </span>
-                          )}
+                          <span className="flex items-center gap-1">
+                            {vercelOverZero && vercelMetricsAlert && (
+                              <span className="rounded-full bg-cinema-crimson/20 px-1.5 py-0.5 text-[9px] font-bold text-cinema-crimson">
+                                &gt;0MB
+                              </span>
+                            )}
+                            {pendingUsersCount > 0 && (
+                              <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-cinema-bg">
+                                {pendingUsersCount}
+                              </span>
+                            )}
+                          </span>
                         </button>
                         <button
                           type="button"

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { canUserAccessPlayback, getSessionUserFromRequest } from '@/lib/server/auth';
+import { recordVercelTraffic } from '@/lib/server/trafficMetrics';
 import { translateBatchViaGoogle } from '@/lib/subtitleTranslate';
 
 export const dynamic = 'force-dynamic';
@@ -36,10 +37,15 @@ export async function POST(request: NextRequest) {
 
   try {
     const translations = await translateBatchViaGoogle(texts, targetLang, request.signal);
-    return NextResponse.json(
-      { translations, provider: 'google-proxy' },
-      { status: 200, headers: { 'Cache-Control': 'no-store' } }
-    );
+    const payloadJson = JSON.stringify({ translations, provider: 'google-proxy' });
+    void recordVercelTraffic('translate', Buffer.byteLength(payloadJson, 'utf8'));
+    return new NextResponse(payloadJson, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Upstream translate unavailable' },

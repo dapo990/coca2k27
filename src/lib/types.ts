@@ -288,9 +288,33 @@ export interface VercelTrafficMetrics {
   subtitleBytes: number;
   resolveRequests: number;
   resolveBytes: number;
+  ttsRequests: number;
+  ttsBytes: number;
+  translateRequests: number;
+  translateBytes: number;
   totalProxyBytes: number;
   totalProxyRequests: number;
   updatedAt: number;
+}
+
+export interface VercelDeploymentSummary {
+  uid: string;
+  name: string;
+  url: string;
+  state: string;
+  created: number;
+  commitMessage?: string;
+  target?: string;
+}
+
+export interface VercelAccountMonitorSnapshot {
+  teamSlug: string;
+  dashboardUrl: string;
+  usageUrl: string;
+  deploymentsUrl: string;
+  apiConnected: boolean;
+  deployments: VercelDeploymentSummary[];
+  apiError?: string;
 }
 
 export interface UserCloudData {

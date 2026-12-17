@@ -56,6 +56,13 @@ export interface RegisterResult {
   user: PublicUser | null;
 }
 
+export interface VercelMetricsAlert {
+  totalProxyBytes: number;
+  segmentBytes: number;
+  month: string;
+  updatedAt: number;
+}
+
 interface StoreContextValue {
   hydrated: boolean;
   user: PublicUser | null;
@@ -70,6 +77,8 @@ interface StoreContextValue {
   setUsersDrawerOpen: (open: boolean) => void;
   pendingUsersCount: number;
   refreshPendingUsersCount: () => Promise<void>;
+  vercelMetricsAlert: VercelMetricsAlert | null;
+  refreshVercelMetricsAlert: () => Promise<void>;
   siteSettings: SiteSettings;
   updateSiteSettings: (patch: Partial<SiteSettings>) => Promise<SiteSettings>;
   login: (username: string, password: string) => Promise<PublicUser>;
@@ -232,6 +241,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [isSourcesDrawerOpen, setSourcesDrawerOpen] = useState(false);
   const [isUsersDrawerOpen, setUsersDrawerOpen] = useState(false);
   const [pendingUsersCount, setPendingUsersCount] = useState(0);
+  const [vercelMetricsAlert, setVercelMetricsAlert] =
+    useState<VercelMetricsAlert | null>(null);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>({
     homeRowSort: 'random',
     playbackStrategy: 'save-vercel',
@@ -308,13 +319,47 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  useEffect(() => {
-    if (isAdmin) {
-      refreshPendingUsersCount();
-    } else {
-      setPendingUsersCount(0);
+  const refreshVercelMetricsAlert = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/metrics', { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        metrics?: {
+          totalProxyBytes?: number;
+          segmentBytes?: number;
+          month?: string;
+          updatedAt?: number;
+        };
+      };
+      if (json.metrics) {
+        setVercelMetricsAlert({
+          totalProxyBytes: Number(json.metrics.totalProxyBytes || 0),
+          segmentBytes: Number(json.metrics.segmentBytes || 0),
+          month: String(json.metrics.month || ''),
+          updatedAt: Number(json.metrics.updatedAt || 0),
+        });
+      }
+    } catch {
+      // Ignore transient network errors
     }
-  }, [isAdmin, refreshPendingUsersCount]);
+  }, []);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setPendingUsersCount(0);
+      setVercelMetricsAlert(null);
+      return;
+    }
+    refreshPendingUsersCount();
+    void refreshVercelMetricsAlert();
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      void refreshVercelMetricsAlert();
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [isAdmin, refreshPendingUsersCount, refreshVercelMetricsAlert]);
 
   useEffect(() => {
     const localHist = loadHistory();
@@ -1112,6 +1157,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setUsersDrawerOpen,
         pendingUsersCount,
         refreshPendingUsersCount,
+        vercelMetricsAlert,
+        refreshVercelMetricsAlert,
         siteSettings,
         updateSiteSettings,
         login,

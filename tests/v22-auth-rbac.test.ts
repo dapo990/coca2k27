@@ -258,6 +258,8 @@ test('trafficMetrics records, aggregates, formats, and resets monthly Vercel pro
   await recordVercelTraffic('segment', 1_500_000, testMonth);
   await recordVercelTraffic('subtitle', 8000, testMonth);
   await recordVercelTraffic('resolve', 2000, testMonth);
+  await recordVercelTraffic('tts', 15000, testMonth);
+  await recordVercelTraffic('translate', 3000, testMonth);
 
   const metrics = await getMonthlyVercelTraffic(testMonth);
   assert.equal(metrics.month, testMonth);
@@ -267,8 +269,12 @@ test('trafficMetrics records, aggregates, formats, and resets monthly Vercel pro
   assert.equal(metrics.segmentBytes, 1_500_000);
   assert.equal(metrics.subtitleRequests, 1);
   assert.equal(metrics.resolveRequests, 1);
-  assert.equal(metrics.totalProxyRequests, 4);
-  assert.equal(metrics.totalProxyBytes, 1_522_000);
+  assert.equal(metrics.ttsRequests, 1);
+  assert.equal(metrics.ttsBytes, 15000);
+  assert.equal(metrics.translateRequests, 1);
+  assert.equal(metrics.translateBytes, 3000);
+  assert.equal(metrics.totalProxyRequests, 6);
+  assert.equal(metrics.totalProxyBytes, 1_540_000);
   assert.ok(metrics.updatedAt > 0);
 
   const afterReset = await resetMonthlyVercelTraffic(testMonth);

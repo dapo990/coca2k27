@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { canUserAccessPlayback, getSessionUserFromRequest } from '@/lib/server/auth';
+import { recordVercelTraffic } from '@/lib/server/trafficMetrics';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,6 +43,7 @@ export async function GET(request: NextRequest) {
     }
 
     const buf = await upstream.arrayBuffer();
+    void recordVercelTraffic('tts', buf.byteLength);
     return new NextResponse(buf, {
       status: 200,
       headers: {
