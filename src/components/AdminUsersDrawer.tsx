@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   Bell,
   BellOff,
   Check,
@@ -26,11 +27,13 @@ import {
 import { useStore } from './StoreProvider';
 import type {
   AdminUserListItem,
+  DailyTrafficPoint,
   HomeRowSortMode,
   LoginDeviceRecord,
   PlaybackStrategy,
   PublicUser,
   StorageBackendMode,
+  TrafficHistorySummary,
   VercelAccountMonitorSnapshot,
   VercelTrafficMetrics,
 } from '@/lib/types';
@@ -60,6 +63,18 @@ function formatByteSize(bytes: number): string {
   if (mb < 1024) return `${mb.toFixed(2)} MB`;
   const gb = mb / 1024;
   return `${gb.toFixed(2)} GB`;
+}
+
+function formatSignedByteSize(delta: number): string {
+  if (!Number.isFinite(delta) || delta === 0) return '0 B';
+  const sign = delta > 0 ? '+' : '-';
+  return `${sign}${formatByteSize(Math.abs(delta))}`;
+}
+
+function formatShortDay(isoDate: string): string {
+  const parts = isoDate.split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}`;
 }
 
 interface BrowserSessionTraffic {
@@ -178,6 +193,15 @@ export function AdminUsersDrawer() {
   const [speedRunning, setSpeedRunning] = useState(false);
   const [speedResult, setSpeedResult] = useState<SpeedDiagnosticsResult | null>(null);
   const [browserNet, setBrowserNet] = useState<BrowserSessionTraffic | null>(null);
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyDays, setHistoryDays] = useState<7 | 14 | 30>(14);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyData, setHistoryData] = useState<{
+    points: DailyTrafficPoint[];
+    summary: TrafficHistorySummary;
+  } | null>(null);
 
   const captureBrowserTraffic = useCallback(() => {
     if (typeof window === 'undefined' || typeof performance === 'undefined') return;
@@ -305,6 +329,31 @@ export function AdminUsersDrawer() {
     },
     [browserNotifyEnabled, captureBrowserTraffic, refreshVercelMetricsAlert]
   );
+
+  const loadTrafficHistory = useCallback(async (days: 7 | 14 | 30) => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const res = await fetch(`/api/admin/metrics/history?days=${days}`, {
+        cache: 'no-store',
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        points?: DailyTrafficPoint[];
+        summary?: TrafficHistorySummary;
+        error?: string;
+      };
+      if (!res.ok || !json.points || !json.summary) {
+        throw new Error(json.error || 'Không tải được thống kê theo thời gian');
+      }
+      setHistoryData({ points: json.points, summary: json.summary });
+    } catch (err) {
+      setHistoryError(
+        err instanceof Error ? err.message : 'Lỗi tải thống kê theo thời gian'
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
 
   const runSpeedDiagnostics = useCallback(async () => {
     setNotice(null);
@@ -1837,6 +1886,259 @@ export function AdminUsersDrawer() {
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>
+              </div>
+
+              {/* Section B2: On-Demand Time-Series Growth Statistics */}
+              <div
+                data-traffic-history-card="true"
+                className="rounded-xl border border-cinema-border bg-cinema-bg/70 p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="flex items-center gap-2 text-xs font-bold text-cinema-text">
+                      <BarChart3 className="h-4 w-4 text-cinema-gold" />
+                      <span>Thống kê chi tiết dữ liệu tăng theo thời gian</span>
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-cinema-muted">
+                      Chỉ tải từ server khi bạn bấm (không tốn lệnh Redis chạy nền).
+                    </p>
+                  </div>
+                  {!historyOpen ? (
+                    <button
+                      type="button"
+                      data-load-traffic-history-btn="true"
+                      onClick={() => {
+                        setHistoryOpen(true);
+                        void loadTrafficHistory(historyDays);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-cinema-gold px-3 py-1.5 text-xs font-bold text-cinema-bg hover:bg-cinema-goldHover transition-colors"
+                    >
+                      <BarChart3 className="h-3.5 w-3.5" />
+                      <span>Xem thống kê theo thời gian</span>
+                    </button>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {([7, 14, 30] as const).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => {
+                            setHistoryDays(d);
+                            void loadTrafficHistory(d);
+                          }}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            historyDays === d
+                              ? 'border-cinema-gold bg-cinema-gold text-cinema-bg'
+                              : 'border-cinema-border bg-cinema-surface text-cinema-muted hover:text-cinema-text'
+                          }`}
+                        >
+                          {d} ngày
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={historyLoading}
+                        onClick={() => void loadTrafficHistory(historyDays)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-surface px-2.5 py-1 text-[11px] font-medium text-cinema-text hover:border-cinema-gold disabled:opacity-60"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${historyLoading ? 'animate-spin' : ''}`}
+                        />
+                        <span>Làm mới</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHistoryOpen(false)}
+                        className="rounded-lg border border-cinema-border bg-cinema-surface px-2.5 py-1 text-[11px] font-medium text-cinema-muted hover:text-cinema-text"
+                      >
+                        Thu gọn
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {historyOpen && (
+                  <>
+                    {historyLoading ? (
+                      <div className="flex items-center justify-center gap-2 py-5 text-xs text-cinema-muted">
+                        <Loader2 className="h-4 w-4 animate-spin text-cinema-gold" />
+                        <span>Đang tải thống kê {historyDays} ngày...</span>
+                      </div>
+                    ) : historyError ? (
+                      <div className="rounded-lg border border-cinema-crimson/40 bg-cinema-crimson/10 px-3 py-2 text-xs text-cinema-crimson">
+                        {historyError}
+                      </div>
+                    ) : historyData ? (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
+                          <div className="rounded-lg border border-cinema-border bg-cinema-surface/70 p-2.5">
+                            <p className="text-[10px] text-cinema-muted">Hôm nay</p>
+                            <p className="font-mono font-bold text-cinema-text">
+                              {formatByteSize(historyData.summary.todayBytes)}
+                            </p>
+                            <p
+                              className={`text-[10px] font-mono ${
+                                historyData.summary.todayDeltaBytes > 0
+                                  ? 'text-amber-300'
+                                  : historyData.summary.todayDeltaBytes < 0
+                                    ? 'text-emerald-400'
+                                    : 'text-cinema-muted'
+                              }`}
+                            >
+                              {formatSignedByteSize(historyData.summary.todayDeltaBytes)} so hôm qua
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-cinema-border bg-cinema-surface/70 p-2.5">
+                            <p className="text-[10px] text-cinema-muted">
+                              Tổng {historyData.summary.days} ngày
+                            </p>
+                            <p className="font-mono font-bold text-cinema-gold">
+                              {formatByteSize(historyData.summary.totalBytes)}
+                            </p>
+                            <p className="text-[10px] text-cinema-muted">
+                              {historyData.summary.totalRequests} req
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-cinema-border bg-cinema-surface/70 p-2.5">
+                            <p className="text-[10px] text-cinema-muted">Trung bình/ngày</p>
+                            <p className="font-mono font-bold text-cinema-text">
+                              {formatByteSize(historyData.summary.avgDailyBytes)}
+                            </p>
+                            <p className="text-[10px] text-cinema-muted">Giờ VN (UTC+7)</p>
+                          </div>
+                          <div className="rounded-lg border border-cinema-border bg-cinema-surface/70 p-2.5">
+                            <p className="text-[10px] text-cinema-muted">Ngày cao nhất</p>
+                            <p className="font-mono font-bold text-cinema-text">
+                              {formatByteSize(historyData.summary.peakBytes)}
+                            </p>
+                            <p className="text-[10px] text-cinema-muted">
+                              {historyData.summary.peakDate
+                                ? formatShortDay(historyData.summary.peakDate)
+                                : '--'}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Bar chart */}
+                        <div className="rounded-xl border border-cinema-border/80 bg-cinema-surface/50 p-3 space-y-2">
+                          <div className="flex items-center justify-between text-[11px] text-cinema-muted">
+                            <span>Biểu đồ lưu lượng theo ngày</span>
+                            <span className="flex items-center gap-3">
+                              <span className="inline-flex items-center gap-1">
+                                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                                0 B video
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <span className="h-2 w-2 rounded-full bg-amber-400" />
+                                Có video (.ts)
+                              </span>
+                            </span>
+                          </div>
+                          <div
+                            data-traffic-history-chart="true"
+                            className="flex h-28 items-end gap-1 pt-2 overflow-x-auto"
+                          >
+                            {(() => {
+                              const maxBytes = Math.max(
+                                1,
+                                ...historyData.points.map((pt) => pt.totalProxyBytes)
+                              );
+                              return historyData.points.map((pt) => {
+                                const ratio = pt.totalProxyBytes / maxBytes;
+                                const heightPct =
+                                  pt.totalProxyBytes > 0 ? Math.max(10, Math.round(ratio * 100)) : 4;
+                                const barColor =
+                                  pt.segmentBytes > 0
+                                    ? 'bg-amber-400 hover:bg-amber-300'
+                                    : pt.totalProxyBytes > 0
+                                      ? 'bg-emerald-400 hover:bg-emerald-300'
+                                      : 'bg-cinema-border/60';
+                                return (
+                                  <div
+                                    key={pt.date}
+                                    data-traffic-bar="true"
+                                    title={`${pt.date}: ${formatByteSize(pt.totalProxyBytes)} (${pt.totalProxyRequests} req · Video: ${formatByteSize(pt.segmentBytes)})`}
+                                    className="flex min-w-[20px] flex-1 flex-col items-center justify-end gap-1 h-full"
+                                  >
+                                    <div className="flex w-full flex-1 items-end justify-center">
+                                      <div
+                                        className={`w-full max-w-[18px] rounded-t transition-all ${barColor}`}
+                                        style={{ height: `${heightPct}%` }}
+                                      />
+                                    </div>
+                                    <span className="font-mono text-[9px] text-cinema-muted">
+                                      {formatShortDay(pt.date)}
+                                    </span>
+                                  </div>
+                                );
+                              });
+                            })()}
+                          </div>
+                        </div>
+
+                        {/* Daily breakdown table (newest first) */}
+                        <div className="max-h-56 overflow-auto rounded-xl border border-cinema-border/80 bg-cinema-surface/60">
+                          <table
+                            data-traffic-history-table="true"
+                            className="w-full text-left text-[11px]"
+                          >
+                            <thead className="sticky top-0 bg-cinema-surface text-cinema-muted border-b border-cinema-border">
+                              <tr>
+                                <th className="px-2.5 py-1.5 font-semibold">Ngày</th>
+                                <th className="px-2.5 py-1.5 font-semibold">Tổng</th>
+                                <th className="px-2.5 py-1.5 font-semibold">So hôm trước</th>
+                                <th className="px-2.5 py-1.5 font-semibold">Video (.ts)</th>
+                                <th className="px-2.5 py-1.5 font-semibold">Khác (.m3u8/Sub/API)</th>
+                                <th className="px-2.5 py-1.5 font-semibold text-right">Req</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-cinema-border/50">
+                              {[...historyData.points].reverse().map((pt) => {
+                                const otherBytes = pt.totalProxyBytes - pt.segmentBytes;
+                                return (
+                                  <tr key={pt.date} data-traffic-row="true">
+                                    <td className="px-2.5 py-1.5 font-mono text-cinema-text">
+                                      {pt.date}
+                                    </td>
+                                    <td className="px-2.5 py-1.5 font-mono font-semibold text-cinema-text">
+                                      {formatByteSize(pt.totalProxyBytes)}
+                                    </td>
+                                    <td
+                                      className={`px-2.5 py-1.5 font-mono ${
+                                        pt.deltaBytes > 0
+                                          ? 'text-amber-300'
+                                          : pt.deltaBytes < 0
+                                            ? 'text-emerald-400'
+                                            : 'text-cinema-muted'
+                                      }`}
+                                    >
+                                      {formatSignedByteSize(pt.deltaBytes)}
+                                    </td>
+                                    <td
+                                      className={`px-2.5 py-1.5 font-mono ${
+                                        pt.segmentBytes > 0
+                                          ? 'text-amber-300 font-semibold'
+                                          : 'text-emerald-400'
+                                      }`}
+                                    >
+                                      {formatByteSize(pt.segmentBytes)}
+                                    </td>
+                                    <td className="px-2.5 py-1.5 font-mono text-cinema-muted">
+                                      {formatByteSize(otherBytes)}
+                                    </td>
+                                    <td className="px-2.5 py-1.5 font-mono text-right text-cinema-muted">
+                                      {pt.totalProxyRequests}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </div>
 
               {/* Section C: Current Browser Session Breakdown */}

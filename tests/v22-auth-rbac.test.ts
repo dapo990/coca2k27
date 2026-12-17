@@ -30,9 +30,13 @@ import {
 import { DEFAULT_SOURCES } from '../src/lib/sources/defaults';
 import {
   formatBytes,
+  getCurrentMetricsDay,
   getCurrentMetricsMonth,
+  getDailyVercelTrafficHistory,
   getMonthlyVercelTraffic,
+  getRecentMetricsDays,
   recordVercelTraffic,
+  resetDailyVercelTraffic,
   resetMonthlyVercelTraffic,
 } from '../src/lib/server/trafficMetrics';
 import {
@@ -284,6 +288,35 @@ test('trafficMetrics records, aggregates, formats, and resets monthly Vercel pro
   const afterReset = await resetMonthlyVercelTraffic(testMonth);
   assert.equal(afterReset.totalProxyRequests, 0);
   assert.equal(afterReset.totalProxyBytes, 0);
+
+  // Daily time-series metrics (UTC+7 day buckets, deltas, cumulative totals, peak day)
+  const fixedNow = new Date('2099-12-17T06:00:00Z'); // 2099-12-17 13:00 UTC+7
+  const recent3 = getRecentMetricsDays(3, fixedNow);
+  assert.deepEqual(recent3, ['2099-12-15', '2099-12-16', '2099-12-17']);
+  assert.equal(getCurrentMetricsDay(fixedNow), '2099-12-17');
+
+  for (const d of recent3) await resetDailyVercelTraffic(d);
+  await recordVercelTraffic('hls', 100_000, testMonth, '2099-12-15');
+  await recordVercelTraffic('segment', 500_000, testMonth, '2099-12-16');
+  await recordVercelTraffic('resolve', 2000, testMonth, '2099-12-17');
+
+  const daily = await getDailyVercelTrafficHistory(3, fixedNow);
+  assert.equal(daily.points.length, 3);
+  assert.equal(daily.points[0].totalProxyBytes, 100_000);
+  assert.equal(daily.points[0].deltaBytes, 0);
+  assert.equal(daily.points[1].totalProxyBytes, 500_000);
+  assert.equal(daily.points[1].deltaBytes, 400_000);
+  assert.equal(daily.points[1].cumulativeBytes, 600_000);
+  assert.equal(daily.points[2].totalProxyBytes, 2000);
+  assert.equal(daily.points[2].deltaBytes, -498_000);
+  assert.equal(daily.summary.peakDate, '2099-12-16');
+  assert.equal(daily.summary.peakBytes, 500_000);
+  assert.equal(daily.summary.todayBytes, 2000);
+  assert.equal(daily.summary.yesterdayBytes, 500_000);
+  assert.equal(daily.summary.todayDeltaBytes, -498_000);
+
+  for (const d of recent3) await resetDailyVercelTraffic(d);
+  await resetMonthlyVercelTraffic(testMonth);
 });
 
 test('loginAudit extracts IP, parses device names, deduplicates and throttles device history', async () => {

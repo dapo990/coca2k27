@@ -1,13 +1,14 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.23 (Upstash Redis Optimizations: 60s Server RAM Cache for `global:sources` & `global:settings` + Relaxed Admin Metrics Polling) verified & ready for commit/push to `origin/main` (`npm test` 73/73 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified Admin `Mạng & Vercel` shows `Tự theo dõi: 60s`, toggles cleanly to `Tắt` and back, `Cài đặt` save returned HTTP 200 preserving `segmentProxyUrl`, and 41/41 Home rows / 624 cards rendered with `0` console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
+- **Status**: v2.24 (On-Demand Daily Time-Series Traffic Statistics in Admin → `Mạng & Vercel`) verified & ready for commit/push to `origin/main` (`npm test` 73/73 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified `[data-traffic-history-card="true"]` starts collapsed with 0 `/api/admin/metrics/history` requests before clicking `[data-load-traffic-history-btn="true"]`, renders 14 daily bars + table rows on click, switches cleanly to `7 ngày` (`GET ?days=7` HTTP 200), and collapses on `Thu gọn` with `0` console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
   - `npm test` -> `73/73` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
+  - `src/lib/types.ts`, `src/lib/server/trafficMetrics.ts`, `src/app/api/admin/metrics/history/route.ts`, `src/components/AdminUsersDrawer.tsx` — Daily UTC+7 buckets (`phimgop:metrics:vercel:daily:YYYY-MM-DD`) updated alongside monthly metrics in `recordVercelTraffic`, Admin-only `GET /api/admin/metrics/history?days=7|14|30` returning `points` (`deltaBytes`, `cumulativeBytes`) & `summary` (`todayBytes`, `yesterdayBytes`, `todayDeltaBytes`, `avgDailyBytes`, `peakDate`), and on-demand collapsible chart + table card `[data-traffic-history-card="true"]` loaded strictly on button click.
   - `src/lib/server/db.ts`, `src/components/{StoreProvider,AdminUsersDrawer}.tsx` — Added 60s cloned in-memory server cache (`GLOBAL_CONFIG_CACHE_TTL_MS = 60_000`, `clearGlobalConfigCache`) on `getGlobalSources`/`saveGlobalSources` and `getSiteSettings`/`saveSiteSettings`; relaxed Admin background `/api/admin/metrics` polling from `30s` -> `5m` (`300_000`) and open-drawer `Mạng & Vercel` auto-watch polling from `15s` -> `60s` (`60_000`, label `Tự theo dõi: 60s`).
   - `cloudflare-worker/src/index.js`, `src/lib/hlsTransport.ts`, `src/components/VideoPlayer.tsx`, `src/lib/downloader.ts` — Extended Worker with `/hls` (ad-discontinuity stripping + Worker-origin `.m3u8`/`.ts` rewriting), `/subtitle` (upstream fetch + SRT->VTT normalization), and `/health` `routes` manifest; added `normalizeWorkerOriginBase`, `normalizeWorkerHlsBase`, `normalizeWorkerSubtitleBase`, and `SmartDirectHlsLoader` Worker-origin pass-through; routed `VideoPlayer` (Chrome `hls.js` + iOS Safari native + auto `.vtt`) and `downloader.ts` via Worker first with seamless 1-step fallback to Vercel `/api/proxy/hls` and `/api/proxy/subtitle`.
   - `src/lib/homeDiscovery.ts`, `src/lib/sources/aggregator.ts`, `src/app/api/catalog/route.ts`, `src/app/browse/[category]/page.tsx` — All 10 Home curated sections (`top-imdb`, `oscar-winners`, `festival-awards`, `marvel-studios`, `dc-studios`, `studio-ghibli`, `disney-pixar`, `dreamworks`, `a24-studio`, `tvb-series`) route `Xem thêm` to `/browse/bo-suu-tap%3A<id>`, served by `fetchCuratedCollectionCatalog` (`curateCollectionMovies` + `dedupeMoviesByKey` + IMDb/Year/Name sorting + 24/page pagination + Admin/public RBAC) and rendered with badge, `[data-collection-browse="true"]`, year/sort filters, and `HOME_COLLECTION_SECTIONS` quick-switch chips.
@@ -52,11 +53,21 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - User must paste the updated `cloudflare-worker/src/index.js` into Cloudflare Worker (`dawn-frost-a1e2`) and click **Deploy** so `.m3u8`, `.vtt`, and `.ts` streaming routes 100% through Cloudflare (`0 B` Vercel proxy traffic).
+  - Live on Vercel (`https://coca2k27.vercel.app/`), Worker `dawn-frost-a1e2` is already deployed with `/hls`, `/subtitle`, `/segment`, and `/health`, and Admin can view on-demand daily growth charts in **Mạng & Vercel → Xem thống kê theo thời gian**.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.24 On-Demand Daily Time-Series Traffic Statistics in Admin (Commit & Push)
+- **Files Touched**:
+  - `src/lib/types.ts`: Added `DailyTrafficPoint` and `TrafficHistorySummary` interfaces.
+  - `src/lib/server/trafficMetrics.ts`: Added UTC+7 daily key tracking (`phimgop:metrics:vercel:daily:YYYY-MM-DD`), `getCurrentMetricsDay`, `getRecentMetricsDays`, `getDailyVercelTrafficHistory`, and `resetDailyVercelTraffic`.
+  - `src/app/api/admin/metrics/history/route.ts`: Added Admin-only `GET /api/admin/metrics/history?days=` endpoint returning daily deltas, cumulative bytes, and period summary.
+  - `src/components/AdminUsersDrawer.tsx`: Added collapsible `[data-traffic-history-card="true"]` ("Thống kê chi tiết dữ liệu tăng theo thời gian") loaded strictly on button click with `7`/`14`/`30`-day ranges, KPI tiles, color-coded bar chart, and daily breakdown table.
+  - `tests/v22-auth-rbac.test.ts`: Added unit assertions verifying daily UTC+7 buckets, `deltaBytes`, `cumulativeBytes`, `peakDate`, and `todayDeltaBytes` (`73` tests total).
+- **Why / Root Cause**: User asked for detailed time-series data growth statistics inside Admin that only load when clicked (avoiding background Redis command overhead).
+- **Verification**: `npm test` (`73/73` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000`: verified 0 `/api/admin/metrics/history` requests before clicking, `14`-day chart/table rendered on click (`HTTP 200`), `7 ngày` switched cleanly (`HTTP 200`), and `Thu gọn` collapsed cleanly (`0` console/page errors).
 
 ### 2026-12-17 — v2.23 Upstash Redis Command Optimization (60s RAM Cache + Relaxed Admin Polling) (Commit & Push)
 - **Files Touched**:

@@ -291,6 +291,36 @@ export interface VercelTrafficMetrics {
   updatedAt: number;
 }
 
+export interface DailyTrafficPoint {
+  date: string; // YYYY-MM-DD (UTC+7)
+  segmentRequests: number;
+  segmentBytes: number;
+  hlsRequests: number;
+  hlsBytes: number;
+  subtitleRequests: number;
+  subtitleBytes: number;
+  resolveRequests: number;
+  resolveBytes: number;
+  translateRequests: number;
+  translateBytes: number;
+  totalProxyBytes: number;
+  totalProxyRequests: number;
+  deltaBytes: number;
+  cumulativeBytes: number;
+}
+
+export interface TrafficHistorySummary {
+  days: number;
+  totalBytes: number;
+  totalRequests: number;
+  avgDailyBytes: number;
+  peakDate: string | null;
+  peakBytes: number;
+  todayBytes: number;
+  yesterdayBytes: number;
+  todayDeltaBytes: number;
+}
+
 export interface VercelDeploymentSummary {
   uid: string;
   name: string;
