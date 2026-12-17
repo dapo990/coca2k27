@@ -9,6 +9,7 @@ import {
   areSameEpisode,
   findBestHistoryForMovie,
   normalizeEpisodeWatchKey,
+  parseClockToSeconds,
   resolveResumeSeconds,
   shouldTriggerOutroSkip,
 } from '../src/lib/watchUtils';
@@ -22,6 +23,18 @@ test('normalizeEpisodeWatchKey unifies numeric episode labels across sources', (
   assert.equal(normalizeEpisodeWatchKey({ slug: 'tap-full', name: 'Full HD Vietsub' }), 'full');
   assert.equal(normalizeEpisodeWatchKey({ slug: 'full-1080p', name: 'Full 1080p' }), 'full');
   assert.equal(normalizeEpisodeWatchKey({ slug: '1', name: 'Full' }, true), 'full');
+});
+
+test('parseClockToSeconds parses mm:ss, h:mm:ss, minute/second shorthands and rejects invalid strings', () => {
+  assert.equal(parseClockToSeconds('18:45'), 1125);
+  assert.equal(parseClockToSeconds('1:05:20'), 3920);
+  assert.equal(parseClockToSeconds('25p'), 1500);
+  assert.equal(parseClockToSeconds('10m'), 600);
+  assert.equal(parseClockToSeconds('90s'), 90);
+  assert.equal(parseClockToSeconds('00:00'), 0);
+  assert.equal(parseClockToSeconds('12:75'), null);
+  assert.equal(parseClockToSeconds('abc'), null);
+  assert.equal(parseClockToSeconds(''), null);
 });
 
 test('areSameEpisode, resolveResumeSeconds, and findBestHistoryForMovie match cross-source progress', () => {

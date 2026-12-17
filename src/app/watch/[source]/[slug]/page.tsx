@@ -305,8 +305,25 @@ export default function WatchPage({
       liveTimeRef.current = currentTime;
       const isSingleEp = (activeServer.episodes.length || 0) <= 1;
       const epKey = normalizeEpisodeWatchKey(activeEpisode, isSingleEp);
+      let effectiveDuration = duration;
+      if (!effectiveDuration || effectiveDuration <= 0) {
+        const existingHist = findBestHistoryForMovie(history, {
+          canonicalKey,
+          slug,
+          name: detail.movie.name,
+          originName: detail.movie.originName,
+          matchSlugs: detail.matches.map((m) => m.slug),
+        });
+        if (existingHist?.duration && existingHist.duration > 0) {
+          effectiveDuration = existingHist.duration;
+        }
+      }
       if (epKey) {
-        saveEpisodeProgress(canonicalKey, epKey, currentTime, duration);
+        if (currentTime > 0) {
+          saveEpisodeProgress(canonicalKey, epKey, currentTime, effectiveDuration);
+        } else {
+          deleteEpisodeProgress(canonicalKey, epKey);
+        }
       }
       upsertHistory({
         canonicalKey,
@@ -320,7 +337,7 @@ export default function WatchPage({
         episodeName: activeEpisode.name,
         serverName: `${activeMatch.sourceName} · ${activeServer.serverName}`,
         currentTime,
-        duration,
+        duration: effectiveDuration,
         updatedAt: Date.now(),
         year: detail.movie.year,
       });
@@ -332,6 +349,8 @@ export default function WatchPage({
       activeServer,
       canonicalKey,
       primarySourceId,
+      history,
+      slug,
       upsertHistory,
     ]
   );

@@ -29,7 +29,11 @@ import {
   normalizeWorkerSegmentBase,
 } from '@/lib/hlsTransport';
 import { shiftVttTimestamps, srtToVtt } from '@/lib/subtitles';
-import { resolveResumeSeconds, shouldTriggerOutroSkip } from '@/lib/watchUtils';
+import {
+  parseClockToSeconds,
+  resolveResumeSeconds,
+  shouldTriggerOutroSkip,
+} from '@/lib/watchUtils';
 import { useStore } from './StoreProvider';
 import type { EpisodeItem } from '@/lib/types';
 
@@ -125,6 +129,12 @@ export function VideoPlayer({
   onLiveTimeChangeRef.current = onLiveTimeChange;
 
   const [mode, setMode] = useState<'hls' | 'embed'>('hls');
+  const [embedSyncedSec, setEmbedSyncedSec] = useState<number>(() =>
+    Math.max(0, Math.floor(liveTimeRef.current || 0))
+  );
+  const [editingEmbedTime, setEditingEmbedTime] = useState<boolean>(false);
+  const [embedTimeDraft, setEmbedTimeDraft] = useState<string>('');
+  const [embedTimeError, setEmbedTimeError] = useState<string | null>(null);
   const [segmentDelivery, setSegmentDelivery] = useState<
     'direct' | 'worker-proxy' | 'proxy-fallback' | 'proxy-forced'
   >(() => (prefs.forceProxySegments ? 'proxy-forced' : 'direct'));
@@ -170,7 +180,17 @@ export function VideoPlayer({
   useEffect(() => {
     setAllowVercelProxyForEp(false);
     setZeroVercelEmbedActive(false);
+    setEditingEmbedTime(false);
+    setEmbedTimeError(null);
   }, [episode?.slug, episode?.linkM3u8, episode?.linkEmbed, sourceName]);
+
+  useEffect(() => {
+    setEmbedSyncedSec(Math.max(0, Math.floor(liveTimeRef.current || 0)));
+    if (mode !== 'embed') {
+      setEditingEmbedTime(false);
+      setEmbedTimeError(null);
+    }
+  }, [mode, episodeSyncKey, initialTime]);
 
   useEffect(() => {
     setErrorMsg(null);
@@ -754,6 +774,26 @@ export function VideoPlayer({
     }
   };
 
+  const applyManualEmbedTime = (nextSec: number) => {
+    const cleanSec = Math.max(0, Math.floor(nextSec));
+    pendingInitialSeekRef.current = false;
+    liveTimeRef.current = cleanSec;
+    setEmbedSyncedSec(cleanSec);
+    setEditingEmbedTime(false);
+    setEmbedTimeError(null);
+    onLiveTimeChangeRef.current?.(cleanSec, 0);
+    onProgressRef.current(cleanSec, 0);
+  };
+
+  const handleSubmitManualEmbedTime = () => {
+    const parsed = parseClockToSeconds(embedTimeDraft);
+    if (parsed === null) {
+      setEmbedTimeError('Nhập dạng mm:ss, h:mm:ss (vd 18:45) hoặc 25p');
+      return;
+    }
+    applyManualEmbedTime(parsed);
+  };
+
   const handleLevelChange = (levelIdx: number) => {
     setCurrentLevel(levelIdx);
     if (hlsRef.current) {
@@ -1092,15 +1132,22 @@ export function VideoPlayer({
                 {prefs.sandboxEmbed ? 'Đang chặn popup iframe' : 'Iframe mở rộng'}
               </button>
 
-              {liveTimeRef.current > 3 && (
-                <span
-                  data-embed-resume-time={Math.floor(liveTimeRef.current)}
-                  title="Mốc thời gian đang xem được giữ đồng bộ; khi chuyển sang nguồn HLS sẽ phát tiếp tại mốc này."
-                  className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-bg px-2.5 py-1 font-mono text-cinema-gold"
-                >
-                  Mốc đang xem: {formatClock(liveTimeRef.current)}
-                </span>
-              )}
+              <button
+                type="button"
+                data-embed-time-btn="true"
+                data-embed-resume-time={Math.floor(embedSyncedSec)}
+                onClick={() => {
+                  const baseSec = Math.max(0, Math.floor(liveTimeRef.current || embedSyncedSec));
+                  setEmbedTimeDraft(formatClock(baseSec));
+                  setEmbedTimeError(null);
+                  setEditingEmbedTime((v) => !v);
+                }}
+                title="Player Embed chặn tự đọc thời gian phát. Bấm để cập nhật mốc đang xem (đồng bộ sang lịch sử & HLS)."
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cinema-gold/40 bg-cinema-gold/10 px-2.5 py-1 font-mono text-cinema-gold hover:bg-cinema-gold/20 transition-colors"
+              >
+                <span>Mốc đang xem: {formatClock(embedSyncedSec)}</span>
+                <span className="font-sans text-[10px] opacity-80">✎ Sửa</span>
+              </button>
 
               {zeroVercelEmbedActive && (
                 <>
@@ -1261,6 +1308,78 @@ export function VideoPlayer({
           </button>
         </div>
       </div>
+
+      {/* Inline Manual Embed Timestamp Editor */}
+      {mode === 'embed' && editingEmbedTime && (
+        <div
+          data-embed-time-editor="true"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cinema-gold/40 bg-cinema-surface px-3.5 py-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium text-cinema-text">
+              Đồng bộ mốc Embed sang HLS &amp; lịch sử:
+            </span>
+            <input
+              type="text"
+              data-embed-time-input="true"
+              value={embedTimeDraft}
+              onChange={(e) => {
+                setEmbedTimeDraft(e.target.value);
+                if (embedTimeError) setEmbedTimeError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSubmitManualEmbedTime();
+                } else if (e.key === 'Escape') {
+                  setEditingEmbedTime(false);
+                  setEmbedTimeError(null);
+                }
+              }}
+              placeholder="mm:ss hoặc h:mm:ss"
+              className="w-28 rounded-lg border border-cinema-border bg-cinema-bg px-2.5 py-1 font-mono text-xs text-cinema-text focus:border-cinema-gold focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleSubmitManualEmbedTime}
+              className="rounded-lg bg-cinema-gold px-3 py-1 font-bold text-cinema-bg hover:bg-cinema-goldHover"
+            >
+              Lưu mốc
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingEmbedTime(false);
+                setEmbedTimeError(null);
+              }}
+              className="rounded-lg border border-cinema-border px-2.5 py-1 text-cinema-muted hover:text-cinema-text"
+            >
+              Hủy
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { label: '-1p', delta: -60 },
+              { label: '+1p', delta: 60 },
+              { label: '+5p', delta: 300 },
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => applyManualEmbedTime((liveTimeRef.current || 0) + item.delta)}
+                className="rounded-lg border border-cinema-border bg-cinema-bg px-2 py-1 font-mono text-[11px] text-cinema-text hover:border-cinema-gold hover:text-cinema-gold"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          {embedTimeError && (
+            <p className="w-full text-[11px] text-cinema-crimson">{embedTimeError}</p>
+          )}
+        </div>
+      )}
 
       {/* Embed Limitations Notice + 1-Click Switch to Ad-Free HLS Source */}
       {mode === 'embed' && !resolvingStream && (

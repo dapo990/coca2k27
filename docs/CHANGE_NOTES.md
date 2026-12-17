@@ -1,15 +1,15 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.10c (Bidirectional Cross-Source/Cross-Stream Resume Fix) committed & pushed to `origin/main` (`npm test` 61/61 pass, `npm run build` exit 0; live E2E verified forward & backward seeks (`36:46` -> `-120s` -> `35:11` -> toggle `Lọc QC HLS` `35:11`/`35:34` -> `Phim4K` `35:50` -> rapid switch `KKPhim`/`NguonC Embed`/`Phim4K` `36:08`), and `"Xem từ đầu"` -> `00:50` -> `KKPhim` `00:52`, `0` page errors; `.env.local` and `.data/` gitignored).
+- **Status**: v2.11 (Manual Embed Timestamp Sync Editor) committed & pushed to `origin/main` (`npm test` 62/62 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified typing `18:45` + `+1p` -> `19:45` on NguonC Embed syncing directly to `KKPhim` `Đã tiếp tục từ 19:45`, `Phim4K` `20:04`, and reload `20:21` with `0` page/app errors; `.env.local` and `.data/` gitignored).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
-  - `npm test` -> `61/61` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `62/62` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
   - `src/app/api/proxy/hls/route.ts`, `src/lib/downloader.ts`, `src/components/{VideoPlayer,DownloadButton,BatchDownloadPanel}.tsx` — Zero-Vercel iOS Safari & Downloader Worker routing (`/api/proxy/hls` rewrites `proxySegments=1` segments to `SiteSettings.segmentProxyUrl` Worker; Safari native HLS routes directly via Worker or clean Embed; `downloadHlsEpisode` strips disguised PNG TS headers client-side and falls back to Worker).
-  - `src/lib/{watchUtils,storage}.ts`, `src/components/{VideoPlayer,StoreProvider}.tsx`, `src/app/watch/[source]/[slug]/page.tsx` — Cross-source & cross-stream resume synchronization (`normalizeEpisodeWatchKey`, `areSameEpisode`, `findBestHistoryForMovie`, `resolveResumeSeconds`, per-episode `localStorage` `phimgop_ep_progress_v1` wiped on logout via `clearEpisodeProgress`, `VideoPlayer` `episodeSyncKey` + `liveTimeRef` + `hls.js` `startPosition` + `loadedmetadata` fallback + `pagehide`/`visibilitychange` flush + Embed `Mốc đang xem: XX:XX` pill, and `WatchPage` newest-timestamp merge across `history` and `getEpisodeProgress`).
+  - `src/lib/{watchUtils,storage}.ts`, `src/components/{VideoPlayer,StoreProvider}.tsx`, `src/app/watch/[source]/[slug]/page.tsx` — Bidirectional cross-source/cross-stream resume synchronization (`normalizeEpisodeWatchKey`, `areSameEpisode`, `findBestHistoryForMovie`, `resolveResumeSeconds`, `parseClockToSeconds`, per-episode `localStorage` `phimgop_ep_progress_v1` wiped on logout via `clearEpisodeProgress` & reset via `deleteEpisodeProgress`, `VideoPlayer` `episodeSyncKey` + `liveTimeRef` + `pendingInitialSeekRef` + `hls.js` `startPosition` + `loadedmetadata` fallback + `pagehide`/`visibilitychange` flush + interactive Embed `Mốc đang xem: XX:XX ✎ Sửa` editor with `mm:ss`/`h:mm:ss`/`25p` input & `-1p`/`+1p`/`+5p` quick nudges, and `WatchPage` duration-preserving sync).
   - `src/lib/{hls,hlsTransport,qualityRank,types}.ts`, `src/lib/server/db.ts`, `src/components/{VideoPlayer,AdminUsersDrawer,StoreProvider}.tsx`, `src/app/watch/[source]/[slug]/page.tsx`, `cloudflare-worker/{src/index.js,wrangler.toml,README.md}` — Smart Direct-First HLS (`proxySegments=0`, client fake-PNG TS stripping, seamless Worker/Proxy fallback), global `SiteSettings.playbackStrategy` (`'save-vercel'` default | `'best-quality'`) & `segmentProxyUrl` (`NEXT_PUBLIC_SEGMENT_PROXY_URL` fallback, Admin UI editor), `preferDirectHls` ranking for zero-Vercel playback (`KKPhim` direct HLS + clean `Embed` for CORS-blocked `Phim4K` unless Worker/override enabled), and ready-to-deploy Cloudflare Worker (`/segment?url=...` + `/health`).
   - `src/lib/qualityRank.ts`, `src/lib/streamResolver.ts`, `src/lib/sources/aggregator.ts`, `src/app/api/movie/route.ts`, `src/lib/types.ts`, `src/app/watch/[source]/[slug]/page.tsx`, `src/components/VideoPlayer.tsx` — Quality ranking + stream resolution/release-title parsers (`parseQualityRank`, `parseQualityFromResolution`, `parseQualityFromReleaseTitle`, `scoreMovieSourceRef`, `scoreSourceDetailMatch`, `sortSourceMatchesByBestQuality`, `pickBestSourceMatch`, `pickHighestHlsLevel`), parallel `.m3u8`/embed stream probing in `fetchUnifiedDetail` (`probeStreamQuality: !previewOnly`, cached 10 min via `apiCache`), default best-source auto-selection + `Tốt nhất` badge on Watch, and highest-resolution default `hls.startLevel`/`currentLevel`.
   - `src/lib/server/db.ts`, `src/lib/server/auth.ts`, `src/lib/server/publicSanitize.ts`, `src/app/api/auth/*`, `src/app/api/admin/{users,profile}/route.ts`, `src/app/api/settings/route.ts`, `src/app/api/user/data/route.ts`, `src/app/api/sources/global/route.ts` — Dual storage (`kvGetJson`/`kvSetJson`/`kvDelete` across Upstash Redis + local `.data/phimgop-db.json`), `HttpOnly` HMAC-SHA256 sessions, `pending`/`approved` public registration workflow, Admin user CRUD + self-profile override (`ADMIN_OVERRIDE_KEY`), global `SiteSettings` (`phimgop:global:settings` with `homeRowSort`: `random` | `imdb` | `year` | `name`), strict `canUserAccessPlayback` gate on `/api/movie`, `/api/resolve-stream`, and `/api/proxy/*`, and server-side RBAC stripping source names for non-admins.
@@ -45,11 +45,19 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Every source and HLS stream mode now shares bidirectional resume state accurately.
+  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Every HLS source auto-syncs bidirectionally, and Embed mode provides a 1-click timestamp sync back to HLS & cloud history.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.11 Manual Embed Timestamp Sync Editor (Commit & Push)
+- **Files Touched**:
+  - `src/lib/watchUtils.ts`, `tests/v13-features.test.ts`: Added `parseClockToSeconds` supporting `mm:ss`, `h:mm:ss`, `25p`/`10m`/`90s` + validation unit test (`62` total tests).
+  - `src/components/VideoPlayer.tsx`: Upgraded Embed toolbar badge into interactive `[data-embed-time-btn="true"]` (`Mốc đang xem: XX:XX ✎ Sửa`) opening inline `[data-embed-time-editor="true"]` with `mm:ss` / `h:mm:ss` input, `-1p` / `+1p` / `+5p` quick-nudge buttons, and validation feedback.
+  - `src/app/watch/[source]/[slug]/page.tsx`: Updated `handleProgress` to preserve existing `duration` from matching history when updating timestamp manually from Embed mode (`duration === 0`).
+- **Why / Root Cause**: Browsers block reading or controlling playback time inside cross-origin third-party `<iframe>` embeds (Same-Origin Policy), preventing automatic Embed -> HLS sync without a user-assisted bridge.
+- **Verification**: `npm test` (`62/62` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000`: set `18:45` + `+1p` -> `19:45` on NguonC Embed, switched to `KKPhim` (`Đã tiếp tục từ 19:45`), switched to `Phim4K` (`Đã tiếp tục từ 20:04`), reloaded page (`Đã tiếp tục từ 20:21`), `0` page/app errors.
 
 ### 2026-12-17 — v2.10c Bidirectional Cross-Source Resume Sync Fix (Commit & Push)
 - **Files Touched**:

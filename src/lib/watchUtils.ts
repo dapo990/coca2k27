@@ -59,6 +59,47 @@ export function resolveResumeSeconds(
   return candidateSec;
 }
 
+export function parseClockToSeconds(input: string): number | null {
+  const raw = String(input || '').trim().toLowerCase();
+  if (!raw) return null;
+
+  const minMatch = /^(\d+)\s*[mp]$/.exec(raw);
+  if (minMatch) {
+    const mins = Number(minMatch[1]);
+    return Number.isFinite(mins) && mins >= 0 ? mins * 60 : null;
+  }
+
+  const secMatch = /^(\d+)\s*s$/.exec(raw);
+  if (secMatch) {
+    const secs = Number(secMatch[1]);
+    return Number.isFinite(secs) && secs >= 0 ? secs : null;
+  }
+
+  if (/^\d+$/.test(raw)) {
+    const secs = Number(raw);
+    return Number.isFinite(secs) && secs >= 0 ? secs : null;
+  }
+
+  const parts = raw.split(':');
+  if (parts.length !== 2 && parts.length !== 3) {
+    return null;
+  }
+  if (parts.some((p) => !/^\d+$/.test(p.trim()))) {
+    return null;
+  }
+
+  const nums = parts.map((p) => Number(p.trim()));
+  if (parts.length === 2) {
+    const [m, s] = nums;
+    if (s >= 60 || m < 0 || s < 0) return null;
+    return m * 60 + s;
+  }
+
+  const [h, m, s] = nums;
+  if (m >= 60 || s >= 60 || h < 0 || m < 0 || s < 0) return null;
+  return h * 3600 + m * 60 + s;
+}
+
 export function findBestHistoryForMovie(
   history: readonly WatchHistoryEntry[],
   target: {
