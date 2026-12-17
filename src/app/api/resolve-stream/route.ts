@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { canUserAccessPlayback, getSessionUserFromRequest } from '@/lib/server/auth';
+import { recordVercelTraffic } from '@/lib/server/trafficMetrics';
 import { resolveEmbedToHls } from '@/lib/streamResolver';
 
 export async function GET(request: NextRequest) {
@@ -17,6 +18,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const result = await resolveEmbedToHls(embedUrl);
+    void recordVercelTraffic('resolve', Buffer.byteLength(JSON.stringify(result), 'utf8'));
     return NextResponse.json(result);
   } catch (err) {
     return NextResponse.json(
@@ -40,6 +42,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Thiếu embedUrl' }, { status: 400 });
     }
     const result = await resolveEmbedToHls(body.embedUrl);
+    void recordVercelTraffic('resolve', Buffer.byteLength(JSON.stringify(result), 'utf8'));
     return NextResponse.json(result);
   } catch (err) {
     return NextResponse.json(

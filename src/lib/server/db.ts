@@ -198,6 +198,82 @@ export async function kvDelete(key: string): Promise<void> {
   await run;
 }
 
+export async function kvIncrementFields(
+  key: string,
+  deltas: Record<string, number>
+): Promise<void> {
+  const entries = Object.entries(deltas).filter(
+    ([, val]) => Number.isFinite(val) && Math.trunc(val) !== 0
+  );
+  if (entries.length === 0) return;
+
+  const creds = getRedisCreds();
+  if (creds) {
+    await Promise.all(
+      entries.map(([field, val]) =>
+        redisCommand(['HINCRBY', key, field, Math.trunc(val)])
+      )
+    );
+    return;
+  }
+
+  const run = writeQueue.then(async () => {
+    const db = await readLocalDb();
+    let current: Record<string, number> = {};
+    if (db[key]) {
+      try {
+        const parsed = JSON.parse(db[key]) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          current = { ...(parsed as Record<string, number>) };
+        }
+      } catch {
+        current = {};
+      }
+    }
+    for (const [field, val] of entries) {
+      const prev = typeof current[field] === 'number' ? current[field] : Number(current[field]) || 0;
+      current[field] = prev + Math.trunc(val);
+    }
+    db[key] = JSON.stringify(current);
+    await writeLocalDb(db);
+  });
+  writeQueue = run.catch(() => {});
+  await run;
+}
+
+export async function kvGetHashNumbers(
+  key: string
+): Promise<Record<string, number>> {
+  const creds = getRedisCreds();
+  if (creds) {
+    const raw = await redisCommand<string[] | null>(['HGETALL', key]);
+    if (!Array.isArray(raw)) return {};
+    const out: Record<string, number> = {};
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      const field = String(raw[i]);
+      const num = Number(raw[i + 1]);
+      if (Number.isFinite(num)) out[field] = num;
+    }
+    return out;
+  }
+
+  const db = await readLocalDb();
+  const raw = db[key];
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const num = Number(v);
+      if (Number.isFinite(num)) out[k] = num;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 export async function getGlobalSources(): Promise<SourceConfig[]> {
   try {
     const saved = await kvGetJson<SourceConfig[]>(GLOBAL_SOURCES_KEY);

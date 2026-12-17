@@ -21,6 +21,13 @@ import {
   sanitizeMoviesForPublic,
 } from '../src/lib/server/publicSanitize';
 import { DEFAULT_SOURCES } from '../src/lib/sources/defaults';
+import {
+  formatBytes,
+  getCurrentMetricsMonth,
+  getMonthlyVercelTraffic,
+  recordVercelTraffic,
+  resetMonthlyVercelTraffic,
+} from '../src/lib/server/trafficMetrics';
 import type { UnifiedMovie, UnifiedMovieDetail } from '../src/lib/types';
 
 test('password hashing & scrypt verification validate matching passwords only', () => {
@@ -227,4 +234,36 @@ test('public sanitizer replaces KKPhim/Phim4K/NguonC with neutral Server 1/2/3 l
     sanitizedDetail.matches.map((m) => m.sourceName),
     ['Server 1', 'Server 3']
   );
+});
+
+test('trafficMetrics records, aggregates, formats, and resets monthly Vercel proxy traffic cleanly', async () => {
+  assert.equal(formatBytes(0), '0 B');
+  assert.equal(formatBytes(512), '512 B');
+  assert.equal(formatBytes(2048), '2.0 KB');
+  assert.equal(formatBytes(2.5 * 1024 * 1024), '2.50 MB');
+  assert.match(getCurrentMetricsMonth(), /^\d{4}-\d{2}$/);
+
+  const testMonth = '2099-12';
+  await resetMonthlyVercelTraffic(testMonth);
+
+  await recordVercelTraffic('hls', 12000, testMonth);
+  await recordVercelTraffic('segment', 1_500_000, testMonth);
+  await recordVercelTraffic('subtitle', 8000, testMonth);
+  await recordVercelTraffic('resolve', 2000, testMonth);
+
+  const metrics = await getMonthlyVercelTraffic(testMonth);
+  assert.equal(metrics.month, testMonth);
+  assert.equal(metrics.hlsRequests, 1);
+  assert.equal(metrics.hlsBytes, 12000);
+  assert.equal(metrics.segmentRequests, 1);
+  assert.equal(metrics.segmentBytes, 1_500_000);
+  assert.equal(metrics.subtitleRequests, 1);
+  assert.equal(metrics.resolveRequests, 1);
+  assert.equal(metrics.totalProxyRequests, 4);
+  assert.equal(metrics.totalProxyBytes, 1_522_000);
+  assert.ok(metrics.updatedAt > 0);
+
+  const afterReset = await resetMonthlyVercelTraffic(testMonth);
+  assert.equal(afterReset.totalProxyRequests, 0);
+  assert.equal(afterReset.totalProxyBytes, 0);
 });

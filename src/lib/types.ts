@@ -241,6 +241,21 @@ export interface SiteSettings {
   segmentProxyUrl: string;
 }
 
+export interface VercelTrafficMetrics {
+  month: string;
+  segmentRequests: number;
+  segmentBytes: number;
+  hlsRequests: number;
+  hlsBytes: number;
+  subtitleRequests: number;
+  subtitleBytes: number;
+  resolveRequests: number;
+  resolveBytes: number;
+  totalProxyBytes: number;
+  totalProxyRequests: number;
+  updatedAt: number;
+}
+
 export interface UserCloudData {
   history: WatchHistoryEntry[];
   favorites: FavoriteEntry[];

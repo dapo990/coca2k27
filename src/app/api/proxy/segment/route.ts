@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { fetchWithRetry } from '@/lib/http';
 import { assertSafeExternalUrl } from '@/lib/security';
 import { canUserAccessPlayback, getSessionUserFromRequest } from '@/lib/server/auth';
+import { recordVercelTraffic } from '@/lib/server/trafficMetrics';
 import { stripDisguisedTsHeader } from '@/lib/tsStrip';
 
 export const dynamic = 'force-dynamic';
@@ -57,6 +58,8 @@ export async function GET(request: NextRequest) {
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'public, max-age=300',
     });
+
+    void recordVercelTraffic('segment', cleanBytes.byteLength);
 
     return new NextResponse(new Uint8Array(cleanBytes), {
       status: 200,

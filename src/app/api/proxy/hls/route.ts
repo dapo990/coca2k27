@@ -5,6 +5,7 @@ import { fetchWithRetry } from '@/lib/http';
 import { assertSafeExternalUrl } from '@/lib/security';
 import { canUserAccessPlayback, getSessionUserFromRequest } from '@/lib/server/auth';
 import { getSiteSettings } from '@/lib/server/db';
+import { recordVercelTraffic } from '@/lib/server/trafficMetrics';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,6 +68,8 @@ export async function GET(request: NextRequest) {
       proxySegments,
       stripAds,
     });
+
+    void recordVercelTraffic('hls', Buffer.byteLength(rewritten, 'utf8'));
 
     return new NextResponse(rewritten, {
       status: 200,

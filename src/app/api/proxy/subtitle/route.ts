@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { fetchWithRetry } from '@/lib/http';
 import { assertSafeExternalUrl } from '@/lib/security';
 import { canUserAccessPlayback, getSessionUserFromRequest } from '@/lib/server/auth';
+import { recordVercelTraffic } from '@/lib/server/trafficMetrics';
 import { srtToVtt } from '@/lib/subtitles';
 
 export const dynamic = 'force-dynamic';
@@ -45,6 +46,8 @@ export async function GET(request: NextRequest) {
 
     const rawText = await upstream.text();
     const vttText = srtToVtt(rawText);
+
+    void recordVercelTraffic('subtitle', Buffer.byteLength(vttText, 'utf8'));
 
     return new NextResponse(vttText, {
       status: 200,

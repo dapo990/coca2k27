@@ -2,16 +2,22 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   Check,
   Clock,
   Edit3,
+  ExternalLink,
+  Gauge,
   Loader2,
+  RefreshCw,
+  RotateCcw,
   Shield,
   SlidersHorizontal,
   Trash2,
   UserCheck,
   UserPlus,
   Users,
+  Wifi,
   X,
 } from 'lucide-react';
 import { useStore } from './StoreProvider';
@@ -20,7 +26,46 @@ import type {
   HomeRowSortMode,
   PlaybackStrategy,
   PublicUser,
+  StorageBackendMode,
+  VercelTrafficMetrics,
 } from '@/lib/types';
+
+const VERCEL_HOBBY_ORIGIN_LIMIT_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
+
+function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(2)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(2)} GB`;
+}
+
+interface BrowserSessionTraffic {
+  vercelReqs: number;
+  vercelBytes: number;
+  vercelSegReqs: number;
+  vercelSegBytes: number;
+  workerReqs: number;
+  workerBytes: number;
+  cdnReqs: number;
+  cdnBytes: number;
+  effectiveType?: string;
+  downlinkMbps?: number;
+  rttMs?: number;
+}
+
+interface SpeedDiagnosticsResult {
+  downloadMbps: number | null;
+  downloadBytes: number;
+  downloadMs: number;
+  vercelPingMs: number | null;
+  workerPingMs: number | null;
+  workerOk: boolean | null;
+  testedAt: number;
+}
 
 const PLAYBACK_STRATEGY_OPTIONS: {
   value: PlaybackStrategy;
@@ -78,7 +123,7 @@ export function AdminUsersDrawer() {
     updateSiteSettings,
   } = useStore();
 
-  const [tab, setTab] = useState<'users' | 'settings' | 'admin'>('users');
+  const [tab, setTab] = useState<'users' | 'settings' | 'network' | 'admin'>('users');
   const [filter, setFilter] = useState<'all' | 'pending' | 'approved'>('all');
   const [users, setUsers] = useState<AdminUserListItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -99,6 +144,219 @@ export function AdminUsersDrawer() {
   const [adminDisplayName, setAdminDisplayName] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [workerUrlDraft, setWorkerUrlDraft] = useState('');
+
+  const [vercelMetrics, setVercelMetrics] = useState<VercelTrafficMetrics | null>(null);
+  const [metricsStorageMode, setMetricsStorageMode] = useState<StorageBackendMode | null>(null);
+  const [metricsLoading, setMetricsLoading] = useState(false);
+  const [speedRunning, setSpeedRunning] = useState(false);
+  const [speedResult, setSpeedResult] = useState<SpeedDiagnosticsResult | null>(null);
+  const [browserNet, setBrowserNet] = useState<BrowserSessionTraffic | null>(null);
+
+  const captureBrowserTraffic = useCallback(() => {
+    if (typeof window === 'undefined' || typeof performance === 'undefined') return;
+    const appOrigin = window.location.origin;
+    const workerRaw = (siteSettings.segmentProxyUrl || '').trim();
+    let workerOrigin = '';
+    if (workerRaw) {
+      try {
+        workerOrigin = new URL(workerRaw).origin;
+      } catch {
+        workerOrigin = '';
+      }
+    }
+
+    const entries = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+    let vercelReqs = 0;
+    let vercelBytes = 0;
+    let vercelSegReqs = 0;
+    let vercelSegBytes = 0;
+    let workerReqs = 0;
+    let workerBytes = 0;
+    let cdnReqs = 0;
+    let cdnBytes = 0;
+
+    for (const e of entries) {
+      const url = e.name || '';
+      const size =
+        (typeof e.transferSize === 'number' && e.transferSize > 0
+          ? e.transferSize
+          : typeof e.encodedBodySize === 'number'
+            ? e.encodedBodySize
+            : 0) || 0;
+
+      if (workerOrigin && url.startsWith(workerOrigin)) {
+        workerReqs += 1;
+        workerBytes += size;
+      } else if (url.startsWith(appOrigin)) {
+        vercelReqs += 1;
+        vercelBytes += size;
+        if (url.includes('/api/proxy/segment')) {
+          vercelSegReqs += 1;
+          vercelSegBytes += size;
+        }
+      } else if (
+        url.includes('.ts') ||
+        url.includes('.m3u8') ||
+        url.includes('.png') ||
+        url.includes('.mp4') ||
+        url.includes('streamvsmov') ||
+        url.includes('phim') ||
+        url.includes('nguonc')
+      ) {
+        cdnReqs += 1;
+        cdnBytes += size;
+      }
+    }
+
+    const navConn = (
+      navigator as Navigator & {
+        connection?: { effectiveType?: string; downlink?: number; rtt?: number };
+      }
+    ).connection;
+
+    setBrowserNet({
+      vercelReqs,
+      vercelBytes,
+      vercelSegReqs,
+      vercelSegBytes,
+      workerReqs,
+      workerBytes,
+      cdnReqs,
+      cdnBytes,
+      effectiveType: navConn?.effectiveType,
+      downlinkMbps: navConn?.downlink,
+      rttMs: navConn?.rtt,
+    });
+  }, [siteSettings.segmentProxyUrl]);
+
+  const loadVercelMetrics = useCallback(async () => {
+    setMetricsLoading(true);
+    try {
+      const res = await fetch('/api/admin/metrics', { cache: 'no-store' });
+      const json = (await res.json().catch(() => ({}))) as {
+        metrics?: VercelTrafficMetrics;
+        storageMode?: StorageBackendMode;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error || 'Không tải được thống kê Vercel');
+      }
+      if (json.metrics) setVercelMetrics(json.metrics);
+      if (json.storageMode) setMetricsStorageMode(json.storageMode);
+      captureBrowserTraffic();
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi tải thống kê lưu lượng Vercel',
+      });
+    } finally {
+      setMetricsLoading(false);
+    }
+  }, [captureBrowserTraffic]);
+
+  const runSpeedDiagnostics = useCallback(async () => {
+    setNotice(null);
+    setSpeedRunning(true);
+    try {
+      // 1) Measure Vercel API ping + refresh server traffic metrics
+      const v0 = performance.now();
+      let vercelPingMs: number | null = null;
+      try {
+        const mRes = await fetch('/api/admin/metrics', { cache: 'no-store' });
+        if (mRes.ok) {
+          vercelPingMs = Math.round(performance.now() - v0);
+          const mJson = (await mRes.json().catch(() => ({}))) as {
+            metrics?: VercelTrafficMetrics;
+            storageMode?: StorageBackendMode;
+          };
+          if (mJson.metrics) setVercelMetrics(mJson.metrics);
+          if (mJson.storageMode) setMetricsStorageMode(mJson.storageMode);
+        }
+      } catch {
+        vercelPingMs = null;
+      }
+
+      // 2) Measure Cloudflare Worker ping (if configured)
+      const workerBase = (siteSettings.segmentProxyUrl || '')
+        .trim()
+        .replace(/\/+$/, '')
+        .replace(/\/segment$/i, '');
+      let workerPingMs: number | null = null;
+      let workerOk: boolean | null = null;
+      if (workerBase) {
+        const w0 = performance.now();
+        try {
+          const wRes = await fetch(`${workerBase}/health`, { cache: 'no-store' });
+          workerPingMs = Math.round(performance.now() - w0);
+          workerOk = wRes.ok;
+        } catch {
+          workerOk = false;
+        }
+      }
+
+      // 3) Measure real Internet download speed directly via Cloudflare (0 bytes through Vercel)
+      let downloadMbps: number | null = null;
+      let downloadBytes = 0;
+      let downloadMs = 0;
+      for (const byteTarget of [2_000_000, 500_000]) {
+        try {
+          const t0 = performance.now();
+          const res = await fetch(
+            `https://speed.cloudflare.com/__down?bytes=${byteTarget}&t=${Date.now()}`,
+            { cache: 'no-store' }
+          );
+          if (!res.ok) continue;
+          const buf = await res.arrayBuffer();
+          const elapsedMs = Math.max(10, performance.now() - t0);
+          downloadBytes = buf.byteLength;
+          downloadMs = Math.round(elapsedMs);
+          downloadMbps = Number(
+            ((downloadBytes * 8) / (elapsedMs / 1000) / 1_000_000).toFixed(2)
+          );
+          break;
+        } catch {
+          // Try smaller probe
+        }
+      }
+
+      captureBrowserTraffic();
+      setSpeedResult({
+        downloadMbps,
+        downloadBytes,
+        downloadMs,
+        vercelPingMs,
+        workerPingMs,
+        workerOk,
+        testedAt: Date.now(),
+      });
+    } finally {
+      setSpeedRunning(false);
+    }
+  }, [captureBrowserTraffic, siteSettings.segmentProxyUrl]);
+
+  const handleResetVercelMetrics = async () => {
+    setNotice(null);
+    setBusyKey('reset-metrics');
+    try {
+      const res = await fetch('/api/admin/metrics', { method: 'DELETE' });
+      const json = (await res.json().catch(() => ({}))) as {
+        metrics?: VercelTrafficMetrics;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error || 'Không đặt lại được bộ đếm');
+      }
+      if (json.metrics) setVercelMetrics(json.metrics);
+      setNotice({ type: 'ok', text: 'Đã đặt lại bộ đếm lưu lượng tháng về 0 B.' });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi đặt lại bộ đếm lưu lượng',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -143,6 +401,12 @@ export function AdminUsersDrawer() {
     user?.username,
     siteSettings.segmentProxyUrl,
   ]);
+
+  useEffect(() => {
+    if (isUsersDrawerOpen && isAdmin && tab === 'network') {
+      loadVercelMetrics();
+    }
+  }, [isUsersDrawerOpen, isAdmin, tab, loadVercelMetrics]);
 
   if (!isUsersDrawerOpen || !isAdmin) return null;
 
@@ -450,7 +714,7 @@ export function AdminUsersDrawer() {
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 border-b border-cinema-border bg-cinema-bg/60 px-4 py-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 border-b border-cinema-border bg-cinema-bg/60 px-4 py-2.5">
           <button
             type="button"
             onClick={() => {
@@ -491,7 +755,23 @@ export function AdminUsersDrawer() {
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Cài đặt trang chủ</span>
+            <span className="truncate">Cài đặt</span>
+          </button>
+          <button
+            type="button"
+            data-admin-tab="network"
+            onClick={() => {
+              setTab('network');
+              setNotice(null);
+            }}
+            className={`inline-flex items-center justify-center gap-1 rounded-xl py-2 px-1 text-[11px] sm:text-xs font-semibold transition-colors ${
+              tab === 'network'
+                ? 'bg-cinema-gold text-cinema-bg font-bold'
+                : 'text-cinema-muted hover:text-cinema-text'
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Mạng &amp; Vercel</span>
           </button>
           <button
             type="button"
@@ -506,7 +786,7 @@ export function AdminUsersDrawer() {
             }`}
           >
             <Shield className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Hồ sơ Admin</span>
+            <span className="truncate">Admin</span>
           </button>
         </div>
 
@@ -956,6 +1236,282 @@ export function AdminUsersDrawer() {
               </div>
             </div>
             </>
+          ) : tab === 'network' ? (
+            <div data-admin-network-panel="true" className="space-y-4">
+              {/* Section A: Internet Speed & Latency */}
+              <div className="rounded-xl border border-cinema-border bg-cinema-bg/70 p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <h3 className="flex items-center gap-1.5 text-sm font-bold text-cinema-gold">
+                      <Gauge className="h-4 w-4" />
+                      <span>Tốc độ Internet &amp; Độ trễ kết nối</span>
+                    </h3>
+                    <p className="text-[11px] text-cinema-muted">
+                      Đo trực tiếp qua CDN (tốn 0 B qua Vercel).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-speedtest-btn="true"
+                    disabled={speedRunning}
+                    onClick={runSpeedDiagnostics}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-cinema-gold px-3.5 py-2 text-xs font-bold text-cinema-bg hover:bg-cinema-goldHover disabled:opacity-60"
+                  >
+                    {speedRunning ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Wifi className="h-3.5 w-3.5" />
+                    )}
+                    <span>{speedRunning ? 'Đang đo...' : 'Đo tốc độ ngay'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div
+                    data-speedtest-download="true"
+                    className="rounded-xl border border-cinema-border bg-cinema-surface/80 p-3 space-y-1"
+                  >
+                    <p className="text-[11px] text-cinema-muted">Tốc độ tải thực tế</p>
+                    <p className="font-mono text-base font-bold text-cinema-text">
+                      {speedResult?.downloadMbps !== null && speedResult?.downloadMbps !== undefined
+                        ? `${speedResult.downloadMbps} Mbps`
+                        : browserNet?.downlinkMbps
+                          ? `~${browserNet.downlinkMbps} Mbps`
+                          : 'Chưa đo'}
+                    </p>
+                    <p className="text-[10px] text-cinema-muted">
+                      {speedResult?.downloadBytes
+                        ? `${formatByteSize(speedResult.downloadBytes)} / ${speedResult.downloadMs}ms`
+                        : browserNet?.effectiveType
+                          ? `Chuẩn mạng: ${browserNet.effectiveType.toUpperCase()}`
+                          : 'Bấm "Đo tốc độ ngay"'}
+                    </p>
+                  </div>
+
+                  <div
+                    data-speedtest-vercel-ping="true"
+                    className="rounded-xl border border-cinema-border bg-cinema-surface/80 p-3 space-y-1"
+                  >
+                    <p className="text-[11px] text-cinema-muted">Ping máy chủ Vercel</p>
+                    <p className="font-mono text-base font-bold text-cinema-gold">
+                      {speedResult?.vercelPingMs !== null && speedResult?.vercelPingMs !== undefined
+                        ? `${speedResult.vercelPingMs} ms`
+                        : browserNet?.rttMs
+                          ? `~${browserNet.rttMs} ms`
+                          : '--'}
+                    </p>
+                    <p className="text-[10px] text-cinema-muted">API `/api/admin/metrics`</p>
+                  </div>
+
+                  <div
+                    data-speedtest-worker="true"
+                    className="rounded-xl border border-cinema-border bg-cinema-surface/80 p-3 space-y-1"
+                  >
+                    <p className="text-[11px] text-cinema-muted">Cloudflare Worker</p>
+                    <p
+                      className={`font-mono text-base font-bold ${
+                        speedResult?.workerOk === true
+                          ? 'text-emerald-400'
+                          : speedResult?.workerOk === false
+                            ? 'text-cinema-crimson'
+                            : 'text-cinema-text'
+                      }`}
+                    >
+                      {!siteSettings.segmentProxyUrl
+                        ? 'Chưa gắn'
+                        : speedResult?.workerOk === true
+                          ? `Online · ${speedResult.workerPingMs} ms`
+                          : speedResult?.workerOk === false
+                            ? 'Lỗi kết nối'
+                            : 'Đã gắn'}
+                    </p>
+                    <p className="truncate text-[10px] text-cinema-muted">
+                      {siteSettings.segmentProxyUrl || 'Đang dùng chế độ tiết kiệm'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section B: Persistent Monthly Vercel Proxy Counters */}
+              <div className="rounded-xl border border-cinema-border bg-cinema-bg/70 p-4 space-y-3.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <h3 className="text-sm font-bold text-cinema-gold">
+                      Lưu lượng đi qua Vercel ({vercelMetrics?.month || 'Tháng này'})
+                    </h3>
+                    <p className="text-[11px] text-cinema-muted">
+                      Bộ đếm lưu lượng thực tế qua các route proxy của app (lưu {metricsStorageMode === 'redis' ? 'Upstash Redis' : 'local DB'}).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={metricsLoading}
+                      onClick={loadVercelMetrics}
+                      className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-surface px-2.5 py-1.5 text-[11px] font-medium text-cinema-text hover:border-cinema-gold disabled:opacity-60"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${metricsLoading ? 'animate-spin' : ''}`} />
+                      <span>Làm mới</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyKey === 'reset-metrics'}
+                      onClick={handleResetVercelMetrics}
+                      className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-surface px-2.5 py-1.5 text-[11px] font-medium text-cinema-muted hover:text-cinema-crimson disabled:opacity-60"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Reset</span>
+                    </button>
+                  </div>
+                </div>
+
+                {vercelMetrics ? (
+                  <>
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-mono font-semibold text-cinema-text">
+                          {formatByteSize(vercelMetrics.totalProxyBytes)} / 10 GB
+                        </span>
+                        <span
+                          data-vercel-segment-status={
+                            vercelMetrics.segmentRequests === 0 ? 'safe' : 'warning'
+                          }
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                            vercelMetrics.segmentRequests === 0
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : 'bg-amber-500/20 text-amber-300'
+                          }`}
+                        >
+                          {vercelMetrics.segmentRequests === 0
+                            ? 'An toàn · 0 B video qua Vercel'
+                            : `Có ${formatByteSize(vercelMetrics.segmentBytes)} video qua Vercel`}
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-cinema-surface">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            vercelMetrics.segmentBytes > 1_000_000_000
+                              ? 'bg-cinema-crimson'
+                              : vercelMetrics.segmentRequests === 0
+                                ? 'bg-emerald-400'
+                                : 'bg-cinema-gold'
+                          }`}
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.max(
+                                vercelMetrics.totalProxyBytes > 0 ? 1.5 : 0,
+                                (vercelMetrics.totalProxyBytes / VERCEL_HOBBY_ORIGIN_LIMIT_BYTES) *
+                                  100
+                              )
+                            ).toFixed(2)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-cinema-border/60 rounded-xl border border-cinema-border/80 bg-cinema-surface/60 text-xs">
+                      {[
+                        {
+                          label: 'Phân đoạn video (/api/proxy/segment)',
+                          reqs: vercelMetrics.segmentRequests,
+                          bytes: vercelMetrics.segmentBytes,
+                          highlight: vercelMetrics.segmentRequests === 0 ? 'ok' : 'warn',
+                        },
+                        {
+                          label: 'Playlist .m3u8 (/api/proxy/hls)',
+                          reqs: vercelMetrics.hlsRequests,
+                          bytes: vercelMetrics.hlsBytes,
+                          highlight: 'neutral',
+                        },
+                        {
+                          label: 'Phụ đề (/api/proxy/subtitle)',
+                          reqs: vercelMetrics.subtitleRequests,
+                          bytes: vercelMetrics.subtitleBytes,
+                          highlight: 'neutral',
+                        },
+                        {
+                          label: 'Tách link HLS (/api/resolve-stream)',
+                          reqs: vercelMetrics.resolveRequests,
+                          bytes: vercelMetrics.resolveBytes,
+                          highlight: 'neutral',
+                        },
+                      ].map((row) => (
+                        <div
+                          key={row.label}
+                          className="flex items-center justify-between gap-2 px-3 py-2"
+                        >
+                          <span className="text-cinema-muted">{row.label}</span>
+                          <span
+                            className={`font-mono font-semibold ${
+                              row.highlight === 'ok'
+                                ? 'text-emerald-400'
+                                : row.highlight === 'warn'
+                                  ? 'text-amber-300'
+                                  : 'text-cinema-text'
+                            }`}
+                          >
+                            {formatByteSize(row.bytes)} ({row.reqs} req)
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-center gap-2 py-4 text-xs text-cinema-muted">
+                    <Loader2 className="h-4 w-4 animate-spin text-cinema-gold" />
+                    <span>Đang tải dữ liệu lưu lượng...</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <p className="text-[11px] text-cinema-muted">
+                    Số liệu tổng hợp chính thức từ tài khoản Vercel của bạn:
+                  </p>
+                  <a
+                    href="https://vercel.com/~/usage"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-cinema-gold/40 bg-cinema-gold/10 px-2.5 py-1.5 text-[11px] font-bold text-cinema-gold hover:bg-cinema-gold hover:text-cinema-bg transition-colors"
+                  >
+                    <span>Mở Vercel Usage Dashboard</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+
+              {/* Section C: Current Browser Session Breakdown */}
+              {browserNet && (
+                <div className="rounded-xl border border-cinema-border bg-cinema-bg/70 p-4 space-y-2.5">
+                  <h3 className="text-xs font-bold text-cinema-text">
+                    Lưu lượng trong tab trình duyệt hiện tại
+                  </h3>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-xs">
+                    <div className="rounded-lg border border-cinema-border bg-cinema-surface/70 p-2.5">
+                      <p className="text-[10px] text-cinema-muted">Qua Vercel (API/Web)</p>
+                      <p className="font-mono font-bold text-cinema-text">
+                        {formatByteSize(browserNet.vercelBytes)} ({browserNet.vercelReqs} req)
+                      </p>
+                      <p className="text-[10px] text-emerald-400">
+                        Segment video: {browserNet.vercelSegReqs} req
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-cinema-border bg-cinema-surface/70 p-2.5">
+                      <p className="text-[10px] text-cinema-muted">Qua Cloudflare Worker</p>
+                      <p className="font-mono font-bold text-emerald-400">
+                        {formatByteSize(browserNet.workerBytes)} ({browserNet.workerReqs} req)
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-cinema-border bg-cinema-surface/70 p-2.5">
+                      <p className="text-[10px] text-cinema-muted">CDN phim trực tiếp</p>
+                      <p className="font-mono font-bold text-cinema-gold">
+                        {formatByteSize(browserNet.cdnBytes)} ({browserNet.cdnReqs} req)
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           ) : (
             <form
               onSubmit={handleSaveAdminProfile}
