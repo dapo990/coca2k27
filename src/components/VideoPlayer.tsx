@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   Check,
   FastForward,
+  Languages,
   Layers,
   Loader2,
   Maximize,
@@ -29,6 +30,7 @@ import {
   normalizeWorkerSegmentBase,
 } from '@/lib/hlsTransport';
 import { shiftVttTimestamps, srtToVtt } from '@/lib/subtitles';
+import { translateVttWithGoogle } from '@/lib/subtitleTranslate';
 import {
   parseClockToSeconds,
   resolveResumeSeconds,
@@ -164,6 +166,13 @@ export function VideoPlayer({
   const [showSubBar, setShowSubBar] = useState(false);
   const [subName, setSubName] = useState<string>('');
   const [baseVtt, setBaseVtt] = useState<string>('');
+  const [translatedVtt, setTranslatedVtt] = useState<string>('');
+  const [translatingSub, setTranslatingSub] = useState<boolean>(false);
+  const [translateSubProgress, setTranslateSubProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const [translateSubStatus, setTranslateSubStatus] = useState<string | null>(null);
   const [subOffsetSec, setSubOffsetSec] = useState<number>(0);
   const [subEnabled, setSubEnabled] = useState<boolean>(true);
   const [subSize, setSubSize] = useState<'0.9rem' | '1.1rem' | '1.35rem'>('1.1rem');
@@ -555,20 +564,96 @@ export function VideoPlayer({
     hasEmbed,
   ]);
 
-  // Rebuild shifted VTT blob URL whenever baseVtt or offset changes
+  // Google Live Auto-Translate for subtitle track directly in browser (0 B Vercel)
   useEffect(() => {
-    if (!baseVtt) {
+    const enabled = prefs.autoTranslateSub !== false;
+    if (!baseVtt || !enabled) {
+      setTranslatedVtt('');
+      setTranslatingSub(false);
+      setTranslateSubProgress(null);
+      setTranslateSubStatus(enabled ? null : 'Đang tắt Google Dịch');
+      return;
+    }
+
+    const controller = new AbortController();
+    const targetLang = prefs.translateSubTarget === 'en' ? 'en' : 'vi';
+    const bilingual = Boolean(prefs.bilingualSub);
+    setTranslatingSub(true);
+    setTranslateSubProgress(null);
+    setTranslateSubStatus('Đang dịch phụ đề trực tiếp bằng Google Dịch...');
+
+    translateVttWithGoogle(baseVtt, {
+      targetLang,
+      bilingual,
+      force: targetLang !== 'vi',
+      signal: controller.signal,
+      onProgress: (done, total) => {
+        if (!controller.signal.aborted) {
+          setTranslateSubProgress({ done, total });
+        }
+      },
+      onPartialVtt: (partialVtt, done, total) => {
+        if (!controller.signal.aborted) {
+          setTranslatedVtt(partialVtt);
+          setTranslateSubProgress({ done, total });
+        }
+      },
+    })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.skippedAlreadyTarget) {
+          setTranslatedVtt('');
+          setTranslateSubStatus('Phụ đề gốc đã là Tiếng Việt');
+        } else if (result.partial) {
+          setTranslatedVtt(result.vtt);
+          setTranslateSubStatus(
+            `Google Dịch (${targetLang === 'en' ? 'EN' : 'VI'}${
+              bilingual ? ' · Song ngữ' : ''
+            }): đã dịch ${result.translatedCount} câu (tạm dừng do giới hạn Google · 0 B Vercel)`
+          );
+        } else {
+          setTranslatedVtt(result.vtt);
+          setTranslateSubStatus(
+            `Google Dịch (${targetLang === 'en' ? 'EN' : 'VI'}${
+              bilingual ? ' · Song ngữ' : ''
+            }): ${result.translatedCount} câu (0 B Vercel)`
+          );
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || (err as Error)?.name === 'AbortError') return;
+        setTranslatedVtt('');
+        setTranslateSubStatus(
+          err instanceof Error ? `Lỗi Google Dịch: ${err.message}` : 'Không dịch được phụ đề'
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setTranslatingSub(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [baseVtt, prefs.autoTranslateSub, prefs.translateSubTarget, prefs.bilingualSub]);
+
+  // Rebuild shifted VTT blob URL whenever baseVtt / translatedVtt / offset changes
+  useEffect(() => {
+    const effectiveVtt =
+      prefs.autoTranslateSub !== false && translatedVtt ? translatedVtt : baseVtt;
+    if (!effectiveVtt) {
       setVttBlobUrl(null);
       return;
     }
-    const shifted = shiftVttTimestamps(baseVtt, subOffsetSec);
+    const shifted = shiftVttTimestamps(effectiveVtt, subOffsetSec);
     const blob = new Blob([shifted], { type: 'text/vtt;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     setVttBlobUrl(url);
     return () => {
       URL.revokeObjectURL(url);
     };
-  }, [baseVtt, subOffsetSec]);
+  }, [baseVtt, translatedVtt, prefs.autoTranslateSub, subOffsetSec]);
 
   // Sync HTML5 video textTracks mode with subEnabled toggle
   useEffect(() => {
@@ -1152,6 +1237,33 @@ export function VideoPlayer({
                 Phụ đề
               </button>
 
+              <button
+                type="button"
+                data-google-translate-btn="true"
+                onClick={() =>
+                  updatePrefs({ autoTranslateSub: prefs.autoTranslateSub === false })
+                }
+                title="Google tự động dịch trực tiếp phụ đề nước ngoài sang Tiếng Việt/English trên trình duyệt (0 B qua Vercel)."
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium transition-colors ${
+                  prefs.autoTranslateSub !== false
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                    : 'border-cinema-border text-cinema-muted hover:text-cinema-text'
+                }`}
+              >
+                {translatingSub ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Languages className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {translatingSub && translateSubProgress?.total
+                    ? `Đang dịch ${Math.round(
+                        (translateSubProgress.done / translateSubProgress.total) * 100
+                      )}%`
+                    : 'Google Dịch'}
+                </span>
+              </button>
+
               {introSec > 0 && (
                 <button
                   type="button"
@@ -1552,10 +1664,54 @@ export function VideoPlayer({
                 <option value="1.35rem">Cỡ lớn</option>
               </select>
 
+              <select
+                value={prefs.translateSubTarget === 'en' ? 'en' : 'vi'}
+                onChange={(e) =>
+                  updatePrefs({
+                    autoTranslateSub: true,
+                    translateSubTarget: e.target.value as 'vi' | 'en',
+                  })
+                }
+                aria-label="Ngôn ngữ Google Dịch phụ đề"
+                className="rounded-lg border border-cinema-border bg-cinema-bg px-2 py-1 text-xs text-cinema-text focus:outline-none"
+              >
+                <option value="vi">Google Dịch → Tiếng Việt</option>
+                <option value="en">Google Dịch → English</option>
+              </select>
+
+              <button
+                type="button"
+                data-bilingual-sub-btn="true"
+                onClick={() =>
+                  updatePrefs({
+                    autoTranslateSub: true,
+                    bilingualSub: !prefs.bilingualSub,
+                  })
+                }
+                className={`rounded-lg border px-2.5 py-1 font-medium ${
+                  prefs.bilingualSub
+                    ? 'border-cinema-gold/60 bg-cinema-gold/15 text-cinema-gold'
+                    : 'border-cinema-border text-cinema-muted hover:text-cinema-text'
+                }`}
+              >
+                {prefs.bilingualSub ? 'Song ngữ: Bật' : 'Song ngữ'}
+              </button>
+
+              {translateSubStatus && (
+                <span
+                  data-google-translate-status="true"
+                  className="text-[11px] font-medium text-emerald-400"
+                >
+                  {translateSubStatus}
+                </span>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
                   setBaseVtt('');
+                  setTranslatedVtt('');
+                  setTranslateSubStatus(null);
                   setSubName('');
                   setSubOffsetSec(0);
                 }}

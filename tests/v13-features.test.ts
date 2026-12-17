@@ -13,6 +13,12 @@ import {
   resolveResumeSeconds,
   shouldTriggerOutroSkip,
 } from '../src/lib/watchUtils';
+import {
+  isLikelyVietnamese,
+  parseVttCues,
+  serializeVttCues,
+  translateVttWithGoogle,
+} from '../src/lib/subtitleTranslate';
 import type { WatchHistoryEntry } from '../src/lib/types';
 
 test('normalizeEpisodeWatchKey unifies numeric episode labels across sources', () => {
@@ -35,6 +41,52 @@ test('parseClockToSeconds parses mm:ss, h:mm:ss, minute/second shorthands and re
   assert.equal(parseClockToSeconds('12:75'), null);
   assert.equal(parseClockToSeconds('abc'), null);
   assert.equal(parseClockToSeconds(''), null);
+});
+
+test('subtitleTranslate parses VTT, detects Vietnamese, skips redundant VI->VI, and translates non-VI cues', async () => {
+  const sampleVtt = [
+    'WEBVTT',
+    '',
+    '00:00:01.000 --> 00:00:04.000',
+    'Hello world!',
+    '',
+    '00:00:05.000 --> 00:00:08.000',
+    'How are you doing?',
+  ].join('\n');
+
+  const cues = parseVttCues(sampleVtt);
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].timing, '00:00:01.000 --> 00:00:04.000');
+  assert.equal(cues[1].text, 'How are you doing?');
+  assert.equal(serializeVttCues(cues).includes('WEBVTT'), true);
+
+  assert.equal(
+    isLikelyVietnamese('Xin chào thế giới, đây là phụ đề tiếng Việt chuẩn xác.'),
+    true
+  );
+  assert.equal(isLikelyVietnamese('Hello world, how are you doing today?'), false);
+
+  const viVtt = [
+    'WEBVTT',
+    '',
+    '00:00:01.000 --> 00:00:04.000',
+    'Xin chào mọi người, hôm nay chúng ta cùng xem phim nhé.',
+  ].join('\n');
+  const skipped = await translateVttWithGoogle(viVtt, { targetLang: 'vi' });
+  assert.equal(skipped.skippedAlreadyTarget, true);
+  assert.equal(skipped.translatedCount, 0);
+
+  const translated = await translateVttWithGoogle(sampleVtt, {
+    targetLang: 'vi',
+    bilingual: true,
+    translator: async (texts) =>
+      texts.map((t) =>
+        t === 'Hello world!' ? 'Xin chào thế giới!' : 'Bạn có khỏe không?'
+      ),
+  });
+  assert.equal(translated.skippedAlreadyTarget, false);
+  assert.equal(translated.translatedCount, 2);
+  assert.equal(translated.vtt.includes('Xin chào thế giới!\nHello world!'), true);
 });
 
 test('areSameEpisode, resolveResumeSeconds, and findBestHistoryForMovie match cross-source progress', () => {
@@ -161,4 +213,49 @@ test('parseAndValidateBackupJson supports v1.0 payloads and v1.3 playlists/watch
   assert.deepEqual(restored.watchedEpisodes?.['moonlit reunion::2025'], ['num:1', 'num:2']);
   assert.equal(restored.playlists?.[0]?.items.length, 1);
   assert.equal(restored.skipConfig?.['moonlit reunion::2025']?.introSec, 90);
+});
+
+test('translateVttWithGoogle emits progressive partial VTT and retains partial results on later batch failure', async () => {
+  // Build 75 cues so batch #1 has 70 cues and batch #2 has 5 cues
+  const cueBlocks: string[] = ['WEBVTT', ''];
+  for (let i = 0; i < 75; i += 1) {
+    const startSec = String(i % 60).padStart(2, '0');
+    const startMin = String(Math.floor(i / 60)).padStart(2, '0');
+    const endSec = String((i + 1) % 60).padStart(2, '0');
+    const endMin = String(Math.floor((i + 1) / 60)).padStart(2, '0');
+    cueBlocks.push(`00:${startMin}:${startSec}.000 --> 00:${endMin}:${endSec}.000`);
+    cueBlocks.push(`Line number ${i}`);
+    cueBlocks.push('');
+  }
+  const bigVtt = cueBlocks.join('\n');
+
+  const partialSnapshots: { vtt: string; done: number; total: number }[] = [];
+  let batchCalls = 0;
+  const result = await translateVttWithGoogle(bigVtt, {
+    targetLang: 'vi',
+    maxRetries: 1,
+    batchDelayMs: 0,
+    onPartialVtt: (vtt, done, total) => {
+      partialSnapshots.push({ vtt, done, total });
+    },
+    translator: async (texts) => {
+      batchCalls += 1;
+      if (batchCalls === 1) {
+        return texts.map((t) => `Dịch: ${t}`);
+      }
+      throw new Error('Google Dịch trả về HTTP 429');
+    },
+  });
+
+  assert.equal(batchCalls, 3); // batch 1 (1 call) + batch 2 (1 call + 1 retry)
+  assert.equal(partialSnapshots.length, 1);
+  assert.equal(partialSnapshots[0].done, 70);
+  assert.equal(partialSnapshots[0].total, 75);
+  assert.equal(partialSnapshots[0].vtt.includes('Dịch: Line number 0'), true);
+
+  assert.equal(result.partial, true);
+  assert.equal(result.failedBatches, 1);
+  assert.equal(result.translatedCount, 70);
+  assert.equal(result.vtt.includes('Dịch: Line number 69'), true);
+  assert.equal(result.vtt.includes('Line number 70'), true);
 });

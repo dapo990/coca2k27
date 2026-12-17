@@ -864,14 +864,29 @@ export function AdminUsersDrawer() {
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowCreateForm((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-cinema-gold px-3 py-2 text-xs font-bold text-cinema-bg hover:bg-cinema-goldHover"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  <span>{showCreateForm ? 'Đóng form' : '+ Tạo tài khoản thường'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-admin-refresh-users="true"
+                    disabled={loading}
+                    onClick={() => {
+                      setNotice(null);
+                      void Promise.all([loadUsers(), refreshPendingUsersCount()]);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-cinema-border bg-cinema-bg px-3 py-2 text-xs font-semibold text-cinema-text hover:border-cinema-gold disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                    <span>Làm mới</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateForm((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-cinema-gold px-3 py-2 text-xs font-bold text-cinema-bg hover:bg-cinema-goldHover"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    <span>{showCreateForm ? 'Đóng form' : '+ Tạo tài khoản thường'}</span>
+                  </button>
+                </div>
               </div>
 
               {showCreateForm && (
@@ -957,36 +972,36 @@ export function AdminUsersDrawer() {
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="truncate text-sm font-bold text-cinema-text">
-                                {item.displayName}
-                              </span>
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                                  isPending
-                                    ? 'bg-amber-400/20 text-amber-300'
-                                    : 'bg-emerald-500/15 text-emerald-400'
-                                }`}
-                              >
-                                {isPending ? (
-                                  <>
-                                    <Clock className="h-3 w-3" />
-                                    Chờ duyệt
-                                  </>
-                                ) : (
-                                  <>
-                                    <UserCheck className="h-3 w-3" />
-                                    Đã duyệt
-                                  </>
-                                )}
-                              </span>
-                            </div>
+                            <span className="block truncate text-sm font-bold text-cinema-text">
+                              {item.displayName}
+                            </span>
                             <p className="mt-0.5 font-mono text-xs text-cinema-muted">
                               @{item.username}
                             </p>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              data-user-status-badge={item.username}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold ${
+                                isPending
+                                  ? 'bg-amber-400/20 text-amber-300'
+                                  : 'bg-emerald-500/15 text-emerald-400'
+                              }`}
+                            >
+                              {isPending ? (
+                                <>
+                                  <Clock className="h-3 w-3" />
+                                  Chờ duyệt
+                                </>
+                              ) : (
+                                <>
+                                  <UserCheck className="h-3 w-3" />
+                                  Đã duyệt
+                                </>
+                              )}
+                            </span>
+
                             <button
                               type="button"
                               disabled={busyKey === `status:${item.username}`}

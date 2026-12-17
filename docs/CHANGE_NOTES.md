@@ -1,13 +1,14 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.14 (Per-Account Login IP & Device History in Admin) committed & pushed to `origin/main` (`npm test` 64/64 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified Admin login history showing `127.0.0.1 · Windows 10/11 · Chrome` + `Node CLI`, and simulated iPhone Safari login showing `113.161.42.88 · iPhone iOS 18.1 · Safari (Ho Chi Minh, VN)` in `[data-user-login-info]`, temporary test user deleted cleanly, `0` console/page errors; `.env.local` and `.data/` gitignored).
+- **Status**: v2.15 (Admin Account Refresh & Adjacent Approval Badge + Browser-Direct Google Live Subtitle Translation) committed & pushed to `origin/main` (`npm test` 66/66 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified Admin `Tài khoản` `Làm mới` button & `Đã duyệt` badge `6px` from `Tạm khóa` with `ui_check_user` cleanup, and verified Phim4K Oppenheimer Google Dịch `POST` auto-translation of `2,806` cues to English + `Song ngữ` bilingual mode + abort/revert to `vi` at `0 B` Vercel; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
-  - `npm test` -> `64/64` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `66/66` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
+  - `src/lib/subtitleTranslate.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Browser-direct Google Translate (`POST https://translate.googleapis.com/translate_a/single`, `<= 70` cues / `<= 4200` chars per batch, sequential `350ms` pacing, retry/backoff, `onPartialVtt` progressive VTT updates, Vietnamese detection skip, bilingual mode, `0 B` Vercel), enabled by default (`autoTranslateSub: true`, `translateSubTarget: 'vi'`).
   - `src/app/api/proxy/hls/route.ts`, `src/lib/downloader.ts`, `src/components/{VideoPlayer,DownloadButton,BatchDownloadPanel}.tsx` — Zero-Vercel iOS Safari & Downloader Worker routing (`/api/proxy/hls` rewrites `proxySegments=1` segments to `SiteSettings.segmentProxyUrl` Worker; Safari native HLS routes directly via Worker or clean Embed; `downloadHlsEpisode` strips disguised PNG TS headers client-side and falls back to Worker).
   - `src/lib/server/loginAudit.ts`, `src/app/api/auth/{login,me}/route.ts`, `src/app/api/admin/users/route.ts`, `src/components/AdminUsersDrawer.tsx` — Per-account login IP, OS/browser device parser, & Vercel city/country audit (`phimgop:user:logins:<userId>`, capped at 10 newest entries, deduplicated by IP+device, 15-min throttled `/api/auth/me` session capture, Admin-only display inside user cards and Admin profile tab, and cascade cleanup via `deleteUserLoginHistory`).
   - `src/lib/qualityRank.ts`, `src/lib/streamResolver.ts`, `src/lib/sources/aggregator.ts`, `src/app/api/movie/route.ts`, `src/lib/types.ts`, `src/app/watch/[source]/[slug]/page.tsx`, `src/components/VideoPlayer.tsx` — Quality ranking + stream resolution/release-title parsers (`parseQualityRank`, `parseQualityFromResolution`, `parseQualityFromReleaseTitle`, `scoreMovieSourceRef`, `scoreSourceDetailMatch`, `sortSourceMatchesByBestQuality`, `pickBestSourceMatch`, `pickHighestHlsLevel`), parallel `.m3u8`/embed stream probing in `fetchUnifiedDetail` (`probeStreamQuality: !previewOnly`, cached 10 min via `apiCache`), default best-source auto-selection + `Tốt nhất` badge on Watch, and highest-resolution default `hls.startLevel`/`currentLevel`.
@@ -44,11 +45,21 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Every user account card and the Admin tab now display real login IPs, device names, locations, and timestamps.
+  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Note: `Google Dịch` translates `.vtt`/`.srt` subtitle tracks in-browser at `0 B` Vercel; OS/Chrome audio-to-text Live Translate remains a browser setting websites cannot toggle.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.15 Admin Refresh + Adjacent Approval Badge & Google Live Subtitle Translation (Commit & Push)
+- **Files Touched**:
+  - `src/components/AdminUsersDrawer.tsx`: Added `[data-admin-refresh-users="true"]` (`Làm mới`) button calling `loadUsers()` + `refreshPendingUsersCount()`, and positioned `[data-user-status-badge]` (`Đã duyệt` / `Chờ duyệt`) adjacent (`6px` gap) to `Tạm khóa` / `Xác nhận`.
+  - `src/lib/types.ts`, `src/lib/sources/defaults.ts`: Added `autoTranslateSub` (default `true`), `translateSubTarget` (`'vi' | 'en'`, default `'vi'`), and `bilingualSub` (`false`) to `PlayerPreferences`.
+  - `src/lib/subtitleTranslate.ts`: Created `parseVttCues`, `serializeVttCues`, `isLikelyVietnamese`, `translateBatchViaGoogle` (`POST application/x-www-form-urlencoded` directly to `translate.googleapis.com`), and `translateVttWithGoogle` (`<= 70` cues / `<= 4200` chars per batch, sequential `350ms` pacing, `[1500, 3500]ms` retry backoff, progressive `onPartialVtt`, graceful partial retention on late batch throttling).
+  - `src/components/VideoPlayer.tsx`: Added HLS toolbar controls (`[data-google-translate-btn="true"]`, `select[aria-label="Ngôn ngữ Google Dịch phụ đề"]`, `[data-bilingual-sub-btn="true"]`, `[data-google-translate-status="true"]`), live progressive `translatedVtt` track updates, and `AbortController` cleanup.
+  - `tests/v13-features.test.ts`: Added unit tests for VTT parsing, Vietnamese detection, and progressive partial retention (`66` total tests).
+- **Why / Root Cause**: Admin needed quick manual refresh + unified status/action alignment in `Tài khoản`; users wanted automatic Google live subtitle translation when watching without routing translation traffic through Vercel (and initial `GET` concurrent chunking hit HTTP 429 on 2,000+ cue movies, resolved via larger sequential `POST` batches + progressive updates).
+- **Verification**: `npm test` (`66/66` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000`: verified Admin `Làm mới` (`GET /api/admin/users` `200`) and `Đã duyệt` badge `6px` from `Tạm khóa` (with `ui_check_user` cleanup); verified Oppenheimer (`Phim4K`) auto-loaded Vietnamese sub (`Phụ đề gốc đã là Tiếng Việt`), translated `2,806` cues to English via direct `POST` (`HTTP 200`, `0` translation requests to Vercel), rendered bilingual cues (`Song ngữ: Bật`), and aborted/reverted cleanly to `vi` with zero translation errors.
 
 ### 2026-12-17 — v2.14 Account Login IP & Device History in Admin (Commit & Push)
 - **Files Touched**:

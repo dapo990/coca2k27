@@ -184,6 +184,9 @@ export interface PlayerPrefs {
   stripAds: boolean;
   proxyHls: boolean;
   forceProxySegments?: boolean;
+  autoTranslateSub?: boolean;
+  translateSubTarget?: 'vi' | 'en';
+  bilingualSub?: boolean;
   autoNext: boolean;
   playbackRate: number;
   volume: number;
