@@ -23,7 +23,7 @@ export interface SmartHlsLoaderOptions {
   currentOrigin?: string;
 }
 
-export function normalizeWorkerSegmentBase(workerBaseUrl?: string): string | null {
+export function normalizeWorkerOriginBase(workerBaseUrl?: string): string | null {
   const trimmed = (workerBaseUrl || '').trim();
   if (!trimmed) return null;
   try {
@@ -31,14 +31,28 @@ export function normalizeWorkerSegmentBase(workerBaseUrl?: string): string | nul
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return null;
     }
-    const cleanPath = parsed.pathname.replace(/\/+$/, '');
-    if (/\/segment$/i.test(cleanPath)) {
-      return `${parsed.origin}${cleanPath}`;
-    }
-    return `${parsed.origin}${cleanPath}/segment`;
+    const cleanPath = parsed.pathname
+      .replace(/\/+$/, '')
+      .replace(/\/(segment|hls|subtitle)$/i, '');
+    return `${parsed.origin}${cleanPath}`;
   } catch {
     return null;
   }
+}
+
+export function normalizeWorkerSegmentBase(workerBaseUrl?: string): string | null {
+  const base = normalizeWorkerOriginBase(workerBaseUrl);
+  return base ? `${base}/segment` : null;
+}
+
+export function normalizeWorkerHlsBase(workerBaseUrl?: string): string | null {
+  const base = normalizeWorkerOriginBase(workerBaseUrl);
+  return base ? `${base}/hls` : null;
+}
+
+export function normalizeWorkerSubtitleBase(workerBaseUrl?: string): string | null {
+  const base = normalizeWorkerOriginBase(workerBaseUrl);
+  return base ? `${base}/subtitle` : null;
 }
 
 export type HlsLoaderConstructor = {
@@ -123,6 +137,14 @@ export function createSmartHlsLoaderClass(
   options: SmartHlsLoaderOptions
 ): HlsLoaderConstructor {
   const segmentProxyBase = options.segmentProxyBase || '/api/proxy/segment';
+  let workerOrigin: string | null = null;
+  if (/^https?:\/\//i.test(segmentProxyBase)) {
+    try {
+      workerOrigin = new URL(segmentProxyBase).origin;
+    } catch {
+      workerOrigin = null;
+    }
+  }
 
   return class SmartDirectHlsLoader implements Loader<LoaderContext> {
     private inner: Loader<LoaderContext>;
@@ -170,6 +192,17 @@ export function createSmartHlsLoaderClass(
       if (!isExternalSegmentUrl(context.url, options.currentOrigin)) {
         this.inner.load(context, config, callbacks);
         return;
+      }
+
+      if (workerOrigin) {
+        try {
+          if (new URL(context.url).origin === workerOrigin) {
+            this.inner.load(context, config, callbacks);
+            return;
+          }
+        } catch {
+          // Proceed normally if URL parsing fails
+        }
       }
 
       if (options.state.useProxyFallback) {

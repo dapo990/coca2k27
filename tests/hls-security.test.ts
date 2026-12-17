@@ -13,7 +13,9 @@ import {
   buildSegmentProxyUrl,
   createSmartHlsLoaderClass,
   isExternalSegmentUrl,
+  normalizeWorkerHlsBase,
   normalizeWorkerSegmentBase,
+  normalizeWorkerSubtitleBase,
 } from '../src/lib/hlsTransport';
 import {
   parseVariantPlaylist,
@@ -446,4 +448,166 @@ test('rewriteM3u8Manifest routes segments and keys to external Cloudflare Worker
     ),
     true
   );
+});
+
+test('normalizeWorkerHlsBase & normalizeWorkerSubtitleBase derive endpoints and SmartHlsLoader skips double-wrapping Worker URLs', () => {
+  assert.equal(normalizeWorkerHlsBase(''), null);
+  assert.equal(normalizeWorkerHlsBase('ftp://bad.host'), null);
+  assert.equal(
+    normalizeWorkerHlsBase('https://dawn-frost.workers.dev/segment/'),
+    'https://dawn-frost.workers.dev/hls'
+  );
+  assert.equal(
+    normalizeWorkerSubtitleBase('https://dawn-frost.workers.dev/hls'),
+    'https://dawn-frost.workers.dev/subtitle'
+  );
+  assert.equal(
+    normalizeWorkerSegmentBase('https://dawn-frost.workers.dev/subtitle/'),
+    'https://dawn-frost.workers.dev/segment'
+  );
+
+  const loadedUrls: string[] = [];
+  class RecordingLoader implements Loader<LoaderContext> {
+    context: LoaderContext | null = null;
+    stats: LoaderStats = createMockStats();
+    abort(): void {}
+    destroy(): void {}
+    load(
+      context: LoaderContext,
+      _config: LoaderConfiguration,
+      callbacks: LoaderCallbacks<LoaderContext>
+    ): void {
+      this.context = context;
+      loadedUrls.push(context.url);
+      callbacks.onSuccess({ url: context.url, data: new Uint8Array([0x47]).buffer }, this.stats, context, null);
+    }
+  }
+
+  const SmartLoader = createSmartHlsLoaderClass(RecordingLoader, {
+    state: { useProxyFallback: true },
+    currentOrigin: 'https://coca2k27.vercel.app',
+    segmentProxyBase: 'https://dawn-frost.workers.dev/segment',
+  });
+  const loader = new SmartLoader({} as HlsConfig);
+  const ctx = {
+    url: 'https://dawn-frost.workers.dev/hls?url=https%3A%2F%2Fcdn.example.com%2F1080p.m3u8',
+    responseType: 'text',
+    type: 'manifest' as LoaderContextType,
+  };
+  loader.load(ctx, {} as LoaderConfiguration, {
+    onSuccess: () => {},
+    onError: () => assert.fail('Worker manifest URL should pass through'),
+    onTimeout: () => assert.fail('Worker manifest URL should not timeout'),
+  });
+  loader.load(
+    { ...ctx, url: 'https://dawn-frost.workers.dev/segment?url=https%3A%2F%2Fcdn.example.com%2F1.ts', type: 'media-fragment' as LoaderContextType },
+    {} as LoaderConfiguration,
+    {
+      onSuccess: () => {},
+      onError: () => assert.fail('Worker segment URL should pass through'),
+      onTimeout: () => assert.fail('Worker segment URL should not timeout'),
+    }
+  );
+  assert.deepEqual(loadedUrls, [
+    'https://dawn-frost.workers.dev/hls?url=https%3A%2F%2Fcdn.example.com%2F1080p.m3u8',
+    'https://dawn-frost.workers.dev/segment?url=https%3A%2F%2Fcdn.example.com%2F1.ts',
+  ]);
+});
+
+test('cloudflare-worker /health, /hls, and /subtitle handle manifests, ad stripping, SRT->VTT, and SSRF blocks', async () => {
+  const workerMod = await import('../cloudflare-worker/src/index.js');
+  const worker = workerMod.default as { fetch: (req: Request, env?: Record<string, string>) => Promise<Response> };
+
+  const healthRes = await worker.fetch(new Request('https://worker.test/health'));
+  assert.equal(healthRes.status, 200);
+  const healthJson = (await healthRes.json()) as { ok: boolean; routes: string[] };
+  assert.equal(healthJson.ok, true);
+  assert.deepEqual(healthJson.routes, ['/health', '/segment', '/hls', '/subtitle']);
+
+  const missingHls = await worker.fetch(new Request('https://worker.test/hls'));
+  assert.equal(missingHls.status, 400);
+  const blockedSub = await worker.fetch(
+    new Request('https://worker.test/subtitle?url=http%3A%2F%2F127.0.0.1%2Fsub.srt')
+  );
+  assert.equal(blockedSub.status, 403);
+
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const targetUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (targetUrl.includes('master.m3u8')) {
+        return new Response(
+          '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\n720p/index.m3u8\n',
+          { status: 200 }
+        );
+      }
+      if (targetUrl.includes('variant.m3u8')) {
+        return new Response(
+          [
+            '#EXTM3U',
+            '#EXTINF:5.0,',
+            's1.ts',
+            '#EXTINF:5.0,',
+            's2.ts',
+            '#EXTINF:5.0,',
+            's3.ts',
+            '#EXTINF:5.0,',
+            's4.ts',
+            '#EXT-X-DISCONTINUITY',
+            '#EXTINF:3.0,',
+            'https://ad.example/promo.ts',
+            '#EXT-X-DISCONTINUITY',
+            '#EXTINF:5.0,',
+            's5.ts',
+            '#EXT-X-ENDLIST',
+          ].join('\n'),
+          { status: 200 }
+        );
+      }
+      if (targetUrl.includes('vi.srt')) {
+        return new Response('1\n00:00:01,000 --> 00:00:03,500\n{\\an8}Xin chao\n', { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const masterRes = await worker.fetch(
+      new Request(
+        'https://worker.test/hls?url=https%3A%2F%2Fcdn.example.com%2Fmaster.m3u8&stripAds=1&proxySegments=0'
+      )
+    );
+    assert.equal(masterRes.status, 200);
+    const masterText = await masterRes.text();
+    assert.match(
+      masterText,
+      /https:\/\/worker\.test\/hls\?url=https%3A%2F%2Fcdn\.example\.com%2F720p%2Findex\.m3u8&stripAds=1&proxySegments=0/
+    );
+
+    const variantRes = await worker.fetch(
+      new Request(
+        'https://worker.test/hls?url=https%3A%2F%2Fcdn.example.com%2Fmovie%2Fhls%2Fvariant.m3u8&stripAds=1&proxySegments=1'
+      )
+    );
+    assert.equal(variantRes.status, 200);
+    const variantText = await variantRes.text();
+    assert.equal(variantText.includes('promo.ts'), false);
+    assert.equal(
+      variantText.includes(
+        'https://worker.test/segment?url=https%3A%2F%2Fcdn.example.com%2Fmovie%2Fhls%2Fs5.ts'
+      ),
+      true
+    );
+
+    const subRes = await worker.fetch(
+      new Request('https://worker.test/subtitle?url=https%3A%2F%2Fcdn.example.com%2Fvi.srt')
+    );
+    assert.equal(subRes.status, 200);
+    assert.equal(subRes.headers.get('content-type'), 'text/vtt; charset=utf-8');
+    const subText = await subRes.text();
+    assert.equal(subText.startsWith('WEBVTT'), true);
+    assert.equal(subText.includes('00:00:01.000 --> 00:00:03.500'), true);
+    assert.equal(subText.includes('{\\an8}'), false);
+    assert.equal(subText.includes('Xin chao'), true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

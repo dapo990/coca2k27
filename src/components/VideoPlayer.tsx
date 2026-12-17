@@ -27,7 +27,9 @@ import {
 import { pickHighestHlsLevel } from '@/lib/qualityRank';
 import {
   createSmartHlsLoaderClass,
+  normalizeWorkerHlsBase,
   normalizeWorkerSegmentBase,
+  normalizeWorkerSubtitleBase,
 } from '@/lib/hlsTransport';
 import { shiftVttTimestamps, srtToVtt } from '@/lib/subtitles';
 import {
@@ -231,6 +233,8 @@ export function VideoPlayer({
   const hasM3u8 = Boolean(activeM3u8);
   const hasEmbed = Boolean(episode?.linkEmbed);
   const externalWorkerSegmentBase = normalizeWorkerSegmentBase(siteSettings.segmentProxyUrl);
+  const externalWorkerHlsBase = normalizeWorkerHlsBase(siteSettings.segmentProxyUrl);
+  const externalWorkerSubtitleBase = normalizeWorkerSubtitleBase(siteSettings.segmentProxyUrl);
   const saveVercelNoProxy =
     (siteSettings.playbackStrategy ?? 'save-vercel') === 'save-vercel' &&
     !externalWorkerSegmentBase;
@@ -318,9 +322,16 @@ export function VideoPlayer({
                 data.subtitles?.[0];
               if (firstSub?.url) {
                 try {
-                  const subRes = await fetch(
-                    `/api/proxy/subtitle?url=${encodeURIComponent(firstSub.url)}`
-                  );
+                  const encodedSubUrl = encodeURIComponent(firstSub.url);
+                  let subRes: Response | null = null;
+                  if (externalWorkerSubtitleBase) {
+                    subRes = await fetch(`${externalWorkerSubtitleBase}?url=${encodedSubUrl}`).catch(
+                      () => null
+                    );
+                  }
+                  if (!subRes || !subRes.ok) {
+                    subRes = await fetch(`/api/proxy/subtitle?url=${encodedSubUrl}`);
+                  }
                   if (!cancelled && subRes.ok) {
                     const vttText = await subRes.text();
                     setBaseVtt(vttText);
@@ -426,11 +437,14 @@ export function VideoPlayer({
 
     const useFullProxy = Boolean(prefs.forceProxySegments);
     const useServerSegmentProxyInManifest = useFullProxy && !externalWorkerSegmentBase;
-    const streamSrc = prefs.proxyHls
-      ? `/api/proxy/hls?url=${encodeURIComponent(activeM3u8)}&stripAds=${
-          prefs.stripAds ? '1' : '0'
-        }&proxySegments=${useServerSegmentProxyInManifest ? '1' : '0'}`
-      : activeM3u8;
+    const stripFlag = prefs.stripAds ? '1' : '0';
+    const vercelHlsSrc = `/api/proxy/hls?url=${encodeURIComponent(activeM3u8)}&stripAds=${stripFlag}&proxySegments=${
+      useServerSegmentProxyInManifest ? '1' : '0'
+    }`;
+    const workerHlsSrc = externalWorkerHlsBase
+      ? `${externalWorkerHlsBase}?url=${encodeURIComponent(activeM3u8)}&stripAds=${stripFlag}&proxySegments=0`
+      : null;
+    const streamSrc = prefs.proxyHls ? workerHlsSrc || vercelHlsSrc : activeM3u8;
 
     setSegmentDelivery(
       prefs.proxyHls && useFullProxy
@@ -512,6 +526,7 @@ export function VideoPlayer({
 
       hls.loadSource(streamSrc);
       hls.attachMedia(video);
+      let fellBackFromWorkerHls = false;
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         const parsedLevels = hls.levels.map((lvl, idx) => ({
@@ -533,6 +548,18 @@ export function VideoPlayer({
 
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) {
+          if (
+            data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+            prefs.proxyHls &&
+            workerHlsSrc &&
+            !fellBackFromWorkerHls &&
+            (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+              data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT)
+          ) {
+            fellBackFromWorkerHls = true;
+            hls.loadSource(vercelHlsSrc);
+            return;
+          }
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
             setErrorMsg('Không tải được luồng HLS từ nguồn này.');
           } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
@@ -562,13 +589,19 @@ export function VideoPlayer({
 
     if (video.canPlayType('application/vnd.apple.mpegurl')) {
       let fellBackNative = false;
+      let fellBackNativeWorkerHls = false;
       const nativeUseWorkerProxy =
         prefs.proxyHls && Boolean(externalWorkerSegmentBase);
+      const nativeWorkerHlsUrl =
+        nativeUseWorkerProxy && externalWorkerHlsBase
+          ? `${externalWorkerHlsBase}?url=${encodeURIComponent(activeM3u8)}&stripAds=${stripFlag}&proxySegments=1`
+          : null;
+      const nativeVercelHlsUrl = `/api/proxy/hls?url=${encodeURIComponent(
+        activeM3u8
+      )}&stripAds=${stripFlag}&proxySegments=1`;
       if (nativeUseWorkerProxy) {
         setSegmentDelivery('worker-proxy');
-        video.src = `/api/proxy/hls?url=${encodeURIComponent(activeM3u8)}&stripAds=${
-          prefs.stripAds ? '1' : '0'
-        }&proxySegments=1`;
+        video.src = nativeWorkerHlsUrl || nativeVercelHlsUrl;
       } else {
         video.src = streamSrc;
       }
@@ -577,6 +610,11 @@ export function VideoPlayer({
         video.play().catch(() => {});
       };
       const onNativeError = () => {
+        if (nativeWorkerHlsUrl && !fellBackNativeWorkerHls) {
+          fellBackNativeWorkerHls = true;
+          video.src = nativeVercelHlsUrl;
+          return;
+        }
         if (fellBackNative) return;
         fellBackNative = true;
         if (saveVercelNoProxy && !allowVercelProxyForEp && hasEmbed) {
@@ -588,9 +626,7 @@ export function VideoPlayer({
           setSegmentDelivery(
             externalWorkerSegmentBase ? 'worker-proxy' : 'proxy-fallback'
           );
-          video.src = `/api/proxy/hls?url=${encodeURIComponent(activeM3u8)}&stripAds=${
-            prefs.stripAds ? '1' : '0'
-          }&proxySegments=1`;
+          video.src = nativeVercelHlsUrl;
         }
       };
       video.addEventListener('loadedmetadata', onLoaded);
@@ -621,6 +657,7 @@ export function VideoPlayer({
     prefs.forceProxySegments,
     prefs.stripAds,
     externalWorkerSegmentBase,
+    externalWorkerHlsBase,
     saveVercelNoProxy,
     allowVercelProxyForEp,
     hasEmbed,

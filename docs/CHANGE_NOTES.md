@@ -1,12 +1,14 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.21 (Dedicated Curated Collection Browse `/browse/bo-suu-tap:<id>` + Clickable In-Player Fullscreen `Thu nhỏ` Exit & Webview Fallback) verified & ready for commit/push to `origin/main` (`npm test` 70/70 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified `oscar-winners` `Xem thêm` -> `/browse/bo-suu-tap%3Aoscar-winners` with 24 Oscar cards, `Marvel Studios` chip -> `/browse/bo-suu-tap%3Amarvel-studios` with 24 Marvel cards, and `/watch/kkphim/oppenheimer` fullscreen toggle activating `[data-fullscreen-active="true"]` + `[data-exit-fullscreen-btn="true"]` ("Thu nhỏ") and exiting cleanly back to `[data-fullscreen-active="false"]` on click without `Esc`, 0 console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
+- **Status**: v2.22 (Cloudflare Worker `/hls` & `/subtitle` Zero-Vercel Offload with Automatic Vercel Fallback) verified & ready for commit/push to `origin/main` (`npm test` 72/72 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified Worker `/subtitle` & `/hls` attempted first and fell back seamlessly to `/api/proxy/subtitle` & `/api/proxy/hls` when local `127.0.0.1:8787` Worker was offline, loading duration `3:00:22`, attaching `<track>`, and rendering `Mạng & Vercel` drawer with `0` console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
-  - `npm test` -> `70/70` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `72/72` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
+- **Key Entry Points**:
+  - `cloudflare-worker/src/index.js`, `src/lib/hlsTransport.ts`, `src/components/VideoPlayer.tsx`, `src/lib/downloader.ts` — Extended Worker with `/hls` (ad-discontinuity stripping + Worker-origin `.m3u8`/`.ts` rewriting), `/subtitle` (upstream fetch + SRT->VTT normalization), and `/health` `routes` manifest; added `normalizeWorkerOriginBase`, `normalizeWorkerHlsBase`, `normalizeWorkerSubtitleBase`, and `SmartDirectHlsLoader` Worker-origin pass-through; routed `VideoPlayer` (Chrome `hls.js` + iOS Safari native + auto `.vtt`) and `downloader.ts` via Worker first with seamless 1-step fallback to Vercel `/api/proxy/hls` and `/api/proxy/subtitle`.
 - **Key Entry Points**:
   - `src/lib/homeDiscovery.ts`, `src/lib/sources/aggregator.ts`, `src/app/api/catalog/route.ts`, `src/app/browse/[category]/page.tsx` — All 10 Home curated sections (`top-imdb`, `oscar-winners`, `festival-awards`, `marvel-studios`, `dc-studios`, `studio-ghibli`, `disney-pixar`, `dreamworks`, `a24-studio`, `tvb-series`) route `Xem thêm` to `/browse/bo-suu-tap%3A<id>`, served by `fetchCuratedCollectionCatalog` (`curateCollectionMovies` + `dedupeMoviesByKey` + IMDb/Year/Name sorting + 24/page pagination + Admin/public RBAC) and rendered with badge, `[data-collection-browse="true"]`, year/sort filters, and `HOME_COLLECTION_SECTIONS` quick-switch chips.
   - `src/components/VideoPlayer.tsx` — `isFullscreen` (`isNativeFullscreen || pseudoFullscreen`) synced via `fullscreenchange`/`webkitfullscreenchange`, non-blocking `handleToggleFullscreen` (races `requestFullscreen()` against 250ms timeout with CSS viewport fullscreen fallback + `Escape` listener + `pseudoFullscreenRef`), clickable `[data-exit-fullscreen-btn="true"]` ("Thu nhỏ") inside `containerRef`, and accurate toolbar `[data-fullscreen-toggle-btn="true"]` icon/label.
@@ -50,11 +52,21 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Fixed curated-collection `Xem thêm` routing (`/browse/bo-suu-tap%3A<id>`) and in-player fullscreen/exit controls (`Thu nhỏ`) in v2.21; live-verified on `http://localhost:3000` and pushed to `origin/main`.
+  - User must paste the updated `cloudflare-worker/src/index.js` into Cloudflare Worker (`dawn-frost-a1e2`) and click **Deploy** so `.m3u8`, `.vtt`, and `.ts` streaming routes 100% through Cloudflare (`0 B` Vercel proxy traffic).
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.22 Offload HLS Manifests (`/hls`) & Subtitles (`/subtitle`) to Cloudflare Worker (Commit & Push)
+- **Files Touched**:
+  - `cloudflare-worker/src/index.js`: Added `/hls` (manifest fetch, `filterAdDiscontinuities`, recursive Worker `.m3u8`/`.ts` rewriting), `/subtitle` (upstream fetch + `srtToVtt` normalization with `text/vtt; charset=utf-8`), shared `validateTargetUrl` SSRF guard, and `routes` list on `/health`.
+  - `src/lib/hlsTransport.ts`: Added `normalizeWorkerOriginBase`, `normalizeWorkerHlsBase`, `normalizeWorkerSubtitleBase`, refactored `normalizeWorkerSegmentBase`, and skipped `buildSegmentProxyUrl` wrapping in `SmartDirectHlsLoader` when `context.url` already targets the Worker origin.
+  - `src/components/VideoPlayer.tsx`: Routed `.m3u8` (`hls.js` + iOS Safari native) and auto-loaded subtitles through `externalWorkerHlsBase` / `externalWorkerSubtitleBase` first with automatic one-shot fallback to `/api/proxy/hls` and `/api/proxy/subtitle`.
+  - `src/lib/downloader.ts`: Updated `fetchManifestText` and variant URL unwrapping in `downloadHlsEpisode` to prefer Worker `/hls` and fall back seamlessly to `/api/proxy/hls`.
+  - `tests/hls-security.test.ts`: Added unit tests covering `normalizeWorkerHlsBase`, `normalizeWorkerSubtitleBase`, `SmartDirectHlsLoader` Worker pass-through, and live Worker `fetch()` tests for `/health`, `/hls`, `/subtitle`, ad stripping, SRT->VTT, and SSRF protection (`72` total tests).
+- **Why / Root Cause**: Even with `segmentBytes = 0 B`, `.m3u8` manifests and `.vtt` subtitles still routed through Vercel `/api/proxy/hls` and `/api/proxy/subtitle`, triggering `> 0 MB` proxy alerts in Admin (`409.3 KB / 5 req`).
+- **Verification**: `npm test` (`72/72` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000`: verified `/watch/kkphim/oppenheimer?...` tried Worker `/subtitle` & `/hls` first and fell back cleanly to `/api/proxy/subtitle` & `/api/proxy/hls` (`200 OK`, duration `3:00:22`, `<track>` attached) and Admin `Mạng & Vercel` rendered cleanly (`0` console/page errors).
 
 ### 2026-12-17 — v2.21 Dedicated Curated Collection Browse & Clickable Player Fullscreen Exit (Commit & Push)
 - **Files Touched**:

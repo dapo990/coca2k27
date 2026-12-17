@@ -1,6 +1,6 @@
 import { Transmuxer } from 'mux.js/lib/mp4/transmuxer';
 import { parseVariantPlaylist, type HlsSegment } from './hls';
-import { normalizeWorkerSegmentBase } from './hlsTransport';
+import { normalizeWorkerHlsBase, normalizeWorkerSegmentBase } from './hlsTransport';
 import { stripDisguisedTsHeader } from './tsStrip';
 
 export interface DownloadProgress {
@@ -29,9 +29,28 @@ function sanitizeFilename(input: string): string {
     .slice(0, 100);
 }
 
-async function fetchManifestText(url: string, stripAds: boolean, signal?: AbortSignal): Promise<{ text: string; finalUrl: string }> {
-  // Use our HLS proxy directly so ad-discontinuity filtering and CORS are handled consistently
-  const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(url)}&stripAds=${stripAds ? '1' : '0'}&proxySegments=0`;
+async function fetchManifestText(
+  url: string,
+  stripAds: boolean,
+  signal?: AbortSignal,
+  workerHlsBase?: string | null
+): Promise<{ text: string; finalUrl: string }> {
+  const qs = `url=${encodeURIComponent(url)}&stripAds=${stripAds ? '1' : '0'}&proxySegments=0`;
+  if (workerHlsBase) {
+    try {
+      const workerRes = await fetch(`${workerHlsBase}?${qs}`, { signal });
+      if (workerRes.ok) {
+        return { text: await workerRes.text(), finalUrl: url };
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+    }
+  }
+
+  // Fall back to Vercel HLS proxy so ad-discontinuity filtering and CORS stay reliable
+  const proxyUrl = `/api/proxy/hls?${qs}`;
   const res = await fetch(proxyUrl, { signal });
   if (!res.ok) {
     throw new Error(`Không tải được danh sách phát (${res.status})`);
@@ -185,6 +204,7 @@ export async function downloadHlsEpisode(options: DownloadEpisodeOptions): Promi
     onProgress,
   } = options;
   const segmentProxyBase = normalizeWorkerSegmentBase(segmentProxyUrl) || '/api/proxy/segment';
+  const workerHlsBase = normalizeWorkerHlsBase(segmentProxyUrl);
 
   onProgress?.({
     phase: 'playlist',
@@ -195,18 +215,26 @@ export async function downloadHlsEpisode(options: DownloadEpisodeOptions): Promi
     etaSec: 0,
   });
 
-  const master = await fetchManifestText(m3u8Url, stripAds, signal);
+  const master = await fetchManifestText(m3u8Url, stripAds, signal, workerHlsBase);
   let parsed = parseVariantPlaylist(master.text, master.finalUrl);
 
   if (parsed.isMaster && parsed.variants.length > 0) {
     const bestVariant = parsed.variants[0];
-    // Extract raw target URL if proxied by /api/proxy/hls
+    // Extract raw target URL if proxied by Worker /hls or /api/proxy/hls
     let variantTarget = bestVariant.url;
-    if (variantTarget.includes('/api/proxy/hls?')) {
+    if (
+      variantTarget.includes('/api/proxy/hls?') ||
+      (workerHlsBase && variantTarget.startsWith(`${workerHlsBase}?`))
+    ) {
       const u = new URL(variantTarget, window.location.origin);
       variantTarget = u.searchParams.get('url') || variantTarget;
     }
-    const variantManifest = await fetchManifestText(variantTarget, stripAds, signal);
+    const variantManifest = await fetchManifestText(
+      variantTarget,
+      stripAds,
+      signal,
+      workerHlsBase
+    );
     parsed = parseVariantPlaylist(variantManifest.text, variantTarget);
   }
 
