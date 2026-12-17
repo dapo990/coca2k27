@@ -106,7 +106,7 @@ export function VideoPlayer({
   const initialTimeRef = useRef<number>(initialTime);
   const liveTimeRef = useRef<number>(initialTime);
   const lastInitialTimePropRef = useRef<number>(initialTime);
-  const pendingInitialSeekRef = useRef<boolean>(false);
+  const resumePromptRef = useRef<number | null>(null);
   const introSecRef = useRef<number>(introSec);
   const prefsRef = useRef(prefs);
   const onProgressRef = useRef(onProgress);
@@ -145,7 +145,12 @@ export function VideoPlayer({
   const [levels, setLevels] = useState<{ index: number; label: string }[]>([]);
   const [currentLevel, setCurrentLevel] = useState<number>(-1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [resumeBanner, setResumeBanner] = useState<number | null>(null);
+  const [resumePromptSec, setResumePromptSec] = useState<number | null>(() => {
+    const s = resolveResumeSeconds(initialTime || 0);
+    return s > 0 ? s : null;
+  });
+  resumePromptRef.current = resumePromptSec;
+  const [embedHintBanner, setEmbedHintBanner] = useState<string | null>(null);
   const [skipBanner, setSkipBanner] = useState<{ fromTime: number; toTime: number } | null>(null);
   const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
   const [autoNextReason, setAutoNextReason] = useState<'ended' | 'outro'>('ended');
@@ -186,11 +191,16 @@ export function VideoPlayer({
 
   useEffect(() => {
     setEmbedSyncedSec(Math.max(0, Math.floor(liveTimeRef.current || 0)));
+    const savedSec = resolveResumeSeconds(liveTimeRef.current || initialTime || 0);
+    const promptVal = savedSec > 0 ? savedSec : null;
+    resumePromptRef.current = promptVal;
+    setResumePromptSec(promptVal);
     if (mode !== 'embed') {
       setEditingEmbedTime(false);
       setEmbedTimeError(null);
+      setEmbedHintBanner(null);
     }
-  }, [mode, episodeSyncKey, initialTime]);
+  }, [mode, episode?.slug, episode?.linkM3u8, episode?.linkEmbed, sourceName, episodeSyncKey, initialTime]);
 
   useEffect(() => {
     setErrorMsg(null);
@@ -300,6 +310,7 @@ export function VideoPlayer({
   // Flush live playback position when leaving/hiding tab so cross-source reloads never lose recent seconds
   useEffect(() => {
     const flushCurrentProgress = () => {
+      if (resumePromptRef.current !== null) return;
       const video = videoRef.current;
       if (!video) return;
       const t = Number.isFinite(video.currentTime) ? video.currentTime : liveTimeRef.current;
@@ -361,38 +372,31 @@ export function VideoPlayer({
         : 'direct'
     );
 
-    const targetResume = resolveResumeSeconds(liveTimeRef.current);
-    pendingInitialSeekRef.current = targetResume > 0;
-    let appliedResume = false;
-    let metaSeekDone = false;
-    const tryApplyInitialSeek = () => {
-      if (appliedResume) return;
-      appliedResume = true;
-      const resumeAt = resolveResumeSeconds(liveTimeRef.current, video.duration);
+    // Save-only: never auto-jump to saved timestamp; ask the user via prompt overlay instead
+    const savedAtLoad = resolveResumeSeconds(liveTimeRef.current);
+    const promptVal = savedAtLoad > 0 ? savedAtLoad : null;
+    resumePromptRef.current = promptVal;
+    setResumePromptSec(promptVal);
+
+    let appliedSettings = false;
+    const applyPlaybackSettings = () => {
+      if (appliedSettings) return;
+      appliedSettings = true;
       const intro = introSecRef.current;
       const currentPrefs = prefsRef.current;
 
-      if (resumeAt > 0) {
-        if (Math.abs(video.currentTime - resumeAt) > 2) {
-          video.currentTime = resumeAt;
-        }
-        if (video.readyState >= 1 && Math.abs(video.currentTime - resumeAt) <= 2) {
-          pendingInitialSeekRef.current = false;
-        }
-        setResumeBanner(resumeAt);
-      } else {
-        pendingInitialSeekRef.current = false;
-        if (
-          currentPrefs.autoSkipIntro &&
-          intro > 0 &&
-          (!video.duration || intro < video.duration - 10)
-        ) {
-          const fromTime = video.currentTime || 0;
-          video.currentTime = intro;
-          liveTimeRef.current = intro;
-          onLiveTimeChangeRef.current?.(intro, video.duration || 0);
-          setSkipBanner({ fromTime, toTime: intro });
-        }
+      if (
+        resumePromptRef.current === null &&
+        liveTimeRef.current <= 3 &&
+        currentPrefs.autoSkipIntro &&
+        intro > 0 &&
+        (!video.duration || intro < video.duration - 10)
+      ) {
+        const fromTime = video.currentTime || 0;
+        video.currentTime = intro;
+        liveTimeRef.current = intro;
+        onLiveTimeChangeRef.current?.(intro, video.duration || 0);
+        setSkipBanner({ fromTime, toTime: intro });
       }
       video.playbackRate = currentPrefs.playbackRate || 1;
       video.volume = currentPrefs.volume ?? 1;
@@ -431,22 +435,9 @@ export function VideoPlayer({
         enableWorker: true,
         lowLatencyMode: false,
         maxBufferLength: 45,
-        startPosition: targetResume > 0 ? targetResume : -1,
         ...(hlsLoader ? { loader: hlsLoader } : {}),
       });
       hlsRef.current = hls;
-
-      const onLoadedMetaSeek = () => {
-        if (metaSeekDone) return;
-        metaSeekDone = true;
-        const resumeAt = resolveResumeSeconds(liveTimeRef.current, video.duration);
-        if (resumeAt > 0 && Math.abs(video.currentTime - resumeAt) > 2) {
-          video.currentTime = resumeAt;
-          setResumeBanner(resumeAt);
-        }
-        pendingInitialSeekRef.current = false;
-      };
-      video.addEventListener('loadedmetadata', onLoadedMetaSeek);
 
       hls.loadSource(streamSrc);
       hls.attachMedia(video);
@@ -463,7 +454,7 @@ export function VideoPlayer({
           hls.currentLevel = bestIdx;
           setCurrentLevel(bestIdx);
         }
-        tryApplyInitialSeek();
+        applyPlaybackSettings();
         video.play().catch(() => {
           // Autoplay may be blocked by browser policy until user interacts
         });
@@ -482,9 +473,8 @@ export function VideoPlayer({
       });
 
       return () => {
-        video.removeEventListener('loadedmetadata', onLoadedMetaSeek);
         if (
-          !pendingInitialSeekRef.current &&
+          resumePromptRef.current === null &&
           Number.isFinite(video.currentTime) &&
           video.currentTime > 3
         ) {
@@ -512,7 +502,7 @@ export function VideoPlayer({
         video.src = streamSrc;
       }
       const onLoaded = () => {
-        tryApplyInitialSeek();
+        applyPlaybackSettings();
         video.play().catch(() => {});
       };
       const onNativeError = () => {
@@ -537,7 +527,11 @@ export function VideoPlayer({
       return () => {
         video.removeEventListener('loadedmetadata', onLoaded);
         video.removeEventListener('error', onNativeError);
-        if (Number.isFinite(video.currentTime) && video.currentTime > 3) {
+        if (
+          resumePromptRef.current === null &&
+          Number.isFinite(video.currentTime) &&
+          video.currentTime > 3
+        ) {
           liveTimeRef.current = video.currentTime;
           onLiveTimeChangeRef.current?.(video.currentTime, video.duration || 0);
           if (Number.isFinite(video.duration) && video.duration > 0) {
@@ -601,18 +595,62 @@ export function VideoPlayer({
     }
   };
 
-  // Auto-hide resume & skip toasts after 6s
+  // Auto-hide embed hint & skip toasts after 6s
   useEffect(() => {
-    if (resumeBanner === null) return;
-    const t = setTimeout(() => setResumeBanner(null), 6000);
+    if (!embedHintBanner) return;
+    const t = setTimeout(() => setEmbedHintBanner(null), 6000);
     return () => clearTimeout(t);
-  }, [resumeBanner]);
+  }, [embedHintBanner]);
 
   useEffect(() => {
     if (!skipBanner) return;
     const t = setTimeout(() => setSkipBanner(null), 6000);
     return () => clearTimeout(t);
   }, [skipBanner]);
+
+  const handleContinueFromSaved = () => {
+    const target = resumePromptSec;
+    if (!target || target <= 0) return;
+    resumePromptRef.current = null;
+    setResumePromptSec(null);
+    liveTimeRef.current = target;
+    setEmbedSyncedSec(Math.floor(target));
+
+    if (mode === 'hls' && videoRef.current) {
+      const video = videoRef.current;
+      video.currentTime = target;
+      video.play().catch(() => {});
+      onLiveTimeChangeRef.current?.(
+        target,
+        Number.isFinite(video.duration) ? video.duration : 0
+      );
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        onProgressRef.current(target, video.duration);
+      }
+      return;
+    }
+
+    onLiveTimeChangeRef.current?.(target, 0);
+    setEmbedHintBanner(
+      `Kéo thanh tua trong khung Embed tới ${formatClock(target)} để xem tiếp.`
+    );
+  };
+
+  const handleRestartFromBeginning = () => {
+    resumePromptRef.current = null;
+    setResumePromptSec(null);
+    setEmbedHintBanner(null);
+    liveTimeRef.current = 0;
+    setEmbedSyncedSec(0);
+    const video = videoRef.current;
+    if (mode === 'hls' && video) {
+      video.currentTime = 0;
+      video.play().catch(() => {});
+    }
+    const dur = video && Number.isFinite(video.duration) ? video.duration : 0;
+    onLiveTimeChangeRef.current?.(0, dur);
+    onProgressRef.current(0, dur);
+  };
 
   const handleSkipIntroNow = () => {
     const video = videoRef.current;
@@ -702,11 +740,9 @@ export function VideoPlayer({
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
-    if (pendingInitialSeekRef.current) {
-      if (!Number.isFinite(video.currentTime) || video.currentTime < 2) {
-        return;
-      }
-      pendingInitialSeekRef.current = false;
+    // Do not overwrite saved watch position with early 00:0x ticks while user hasn't chosen Continue / Restart
+    if (resumePromptRef.current !== null) {
+      return;
     }
     if (Number.isFinite(video.currentTime)) {
       liveTimeRef.current = video.currentTime;
@@ -743,11 +779,16 @@ export function VideoPlayer({
   const handlePauseOrSeek = () => {
     const video = videoRef.current;
     if (!video) return;
-    if (Number.isFinite(video.currentTime)) {
-      if (pendingInitialSeekRef.current && video.currentTime < 2) {
+    if (resumePromptRef.current !== null) {
+      // If user explicitly scrubs to a meaningful spot (>10s), treat that as answering the prompt
+      if (Number.isFinite(video.currentTime) && video.currentTime > 10) {
+        resumePromptRef.current = null;
+        setResumePromptSec(null);
+      } else {
         return;
       }
-      pendingInitialSeekRef.current = false;
+    }
+    if (Number.isFinite(video.currentTime)) {
       liveTimeRef.current = video.currentTime;
       onLiveTimeChangeRef.current?.(
         video.currentTime,
@@ -776,7 +817,8 @@ export function VideoPlayer({
 
   const applyManualEmbedTime = (nextSec: number) => {
     const cleanSec = Math.max(0, Math.floor(nextSec));
-    pendingInitialSeekRef.current = false;
+    resumePromptRef.current = null;
+    setResumePromptSec(null);
     liveTimeRef.current = cleanSec;
     setEmbedSyncedSec(cleanSec);
     setEditingEmbedTime(false);
@@ -888,30 +930,51 @@ export function VideoPlayer({
             </div>
           )}
 
-          {resumeBanner !== null && (
-            <div className="absolute left-3 top-3 z-20 flex items-center gap-3 rounded-xl border border-cinema-gold/40 bg-cinema-bg/90 px-3 py-2 text-xs text-cinema-text shadow-lg backdrop-blur-md">
+          {resumePromptSec !== null && (
+            <div
+              data-resume-prompt="true"
+              className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-cinema-gold/50 bg-cinema-bg/95 px-3.5 py-2.5 text-xs text-cinema-text shadow-xl backdrop-blur-md"
+            >
               <span>
-                Đã tiếp tục từ <strong className="font-mono text-cinema-gold">{formatClock(resumeBanner)}</strong>
+                Đã xem tới{' '}
+                <strong className="font-mono text-cinema-gold">
+                  {formatClock(resumePromptSec)}
+                </strong>
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  pendingInitialSeekRef.current = false;
-                  if (videoRef.current) {
-                    videoRef.current.currentTime = 0;
-                    if (Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0) {
-                      onProgressRef.current(0, videoRef.current.duration);
-                    }
-                  }
-                  liveTimeRef.current = 0;
-                  onLiveTimeChangeRef.current?.(0, videoRef.current?.duration || 0);
-                  setResumeBanner(null);
-                }}
-                className="inline-flex items-center gap-1 rounded-md bg-cinema-elevated px-2 py-1 text-[11px] font-medium text-cinema-text hover:text-cinema-gold"
+                data-resume-continue-btn="true"
+                onClick={handleContinueFromSaved}
+                className="inline-flex items-center gap-1 rounded-lg bg-cinema-gold px-2.5 py-1 text-[11px] font-bold text-cinema-bg hover:bg-cinema-goldHover transition-colors"
+              >
+                Tiếp tục ({formatClock(resumePromptSec)})
+              </button>
+              <button
+                type="button"
+                data-resume-restart-btn="true"
+                onClick={handleRestartFromBeginning}
+                className="inline-flex items-center gap-1 rounded-lg border border-cinema-border bg-cinema-elevated px-2.5 py-1 text-[11px] font-medium text-cinema-text hover:border-cinema-gold hover:text-cinema-gold transition-colors"
               >
                 <RotateCcw className="h-3 w-3" />
                 Xem từ đầu
               </button>
+              <button
+                type="button"
+                aria-label="Đóng thông báo xem tiếp"
+                onClick={() => {
+                  resumePromptRef.current = null;
+                  setResumePromptSec(null);
+                }}
+                className="ml-0.5 rounded p-0.5 text-cinema-muted hover:text-cinema-text"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {embedHintBanner && (
+            <div className="absolute left-3 top-3 z-20 flex items-center gap-2 rounded-xl border border-cinema-gold/40 bg-cinema-bg/95 px-3.5 py-2 text-xs text-cinema-gold shadow-lg backdrop-blur-md">
+              <span>{embedHintBanner}</span>
             </div>
           )}
 
