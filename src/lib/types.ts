@@ -204,11 +204,7 @@ export interface PlayerPrefs {
   autoTranslateSub?: boolean;
   translateSubTarget?: 'vi' | 'en';
   bilingualSub?: boolean;
-  dubbingEnabled?: boolean;
-  dubbingVoiceUri?: string;
-  dubbingRate?: number;
-  dubbingVolume?: number;
-  dubbingDuckVolume?: number;
+  bufferSeconds?: number;
   subtitleStyle?: SubtitleStylePrefs;
   autoNext: boolean;
   playbackRate: number;
@@ -288,8 +284,6 @@ export interface VercelTrafficMetrics {
   subtitleBytes: number;
   resolveRequests: number;
   resolveBytes: number;
-  ttsRequests: number;
-  ttsBytes: number;
   translateRequests: number;
   translateBytes: number;
   totalProxyBytes: number;

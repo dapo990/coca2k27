@@ -6,8 +6,11 @@ import {
   parseAndValidateBackupJson,
 } from '../src/lib/storage';
 import {
+  BUFFER_SECONDS_OPTIONS,
   areSameEpisode,
+  computeHlsBufferConfig,
   findBestHistoryForMovie,
+  normalizeBufferSeconds,
   normalizeEpisodeWatchKey,
   parseClockToSeconds,
   resolveResumeSeconds,
@@ -29,19 +32,6 @@ import {
   hexToRgba,
   normalizeSubtitleStyle,
 } from '../src/lib/subtitleStyle';
-import {
-  GOOGLE_TTS_VOICE_URI,
-  buildGoogleTtsAudioUrl,
-  cleanCueTextForSpeech,
-  computeAdaptiveSpeechRate,
-  findActiveCueAtTime,
-  hasMatchingLangVoice,
-  normalizeWorkerTtsBase,
-  parseTimedVttCues,
-  parseVttTimestampToSeconds,
-  pickBestSpeechVoice,
-  splitTextForTtsAudio,
-} from '../src/lib/subtitleSpeech';
 import type { WatchHistoryEntry } from '../src/lib/types';
 
 test('normalizeEpisodeWatchKey unifies numeric episode labels across sources', () => {
@@ -364,81 +354,21 @@ test('subtitleTranslate fallback language detection, marker parsing, and instant
   assert.equal(bilingualVtt.includes('Hello\nXin chào'), true);
 });
 
-test('subtitleSpeech parses VTT cues, locates active cue at time, cleans bilingual text, adapts rate, and picks best voice', () => {
-  assert.equal(parseVttTimestampToSeconds('00:01:05.500'), 65.5);
-  assert.equal(parseVttTimestampToSeconds('02:30.250'), 150.25);
-  assert.equal(parseVttTimestampToSeconds('invalid'), null);
+test('normalizeBufferSeconds and computeHlsBufferConfig clamp and scale pre-buffer safely', () => {
+  assert.equal(BUFFER_SECONDS_OPTIONS.includes(45), true);
+  assert.equal(normalizeBufferSeconds(undefined), 45);
+  assert.equal(normalizeBufferSeconds(Number.NaN), 45);
+  assert.equal(normalizeBufferSeconds(5), 15);
+  assert.equal(normalizeBufferSeconds(999), 180);
+  assert.equal(normalizeBufferSeconds(120), 120);
 
-  const sampleVtt = [
-    'WEBVTT',
-    '',
-    '00:00:01.000 --> 00:00:04.000 align:start position:0%',
-    '<i>Xin chào mọi người!</i> ♪',
-    '',
-    '00:00:06.000 --> 00:00:08.000',
-    'English translated line\nDòng gốc tiếng Việt',
-  ].join('\n');
+  const defCfg = computeHlsBufferConfig(45);
+  assert.equal(defCfg.maxBufferLength, 45);
+  assert.equal(defCfg.maxBufferSize, 68_000_000);
+  assert.equal(defCfg.maxMaxBufferLength, 600);
 
-  const timed = parseTimedVttCues(sampleVtt);
-  assert.equal(timed.length, 2);
-  assert.equal(timed[0].startSec, 1);
-  assert.equal(timed[0].endSec, 4);
-
-  assert.equal(findActiveCueAtTime(timed, 0.5), null);
-  assert.equal(findActiveCueAtTime(timed, 2.5)?.index, 0);
-  assert.equal(findActiveCueAtTime(timed, 5.0), null);
-  assert.equal(findActiveCueAtTime(timed, 7.0)?.index, 1);
-
-  assert.equal(cleanCueTextForSpeech(timed[0].text, false), 'Xin chào mọi người!');
-  assert.equal(cleanCueTextForSpeech(timed[1].text, true), 'English translated line');
-
-  assert.equal(computeAdaptiveSpeechRate(1.15, 'Ngắn', 5, 1), 1.15);
-  const boosted = computeAdaptiveSpeechRate(
-    1.15,
-    'Đây là một câu thoại rất dài cần đọc nhanh hơn để kịp thời gian phụ đề trên màn hình.',
-    2.0,
-    1
-  );
-  assert.equal(boosted > 1.15 && boosted <= 2.2, true);
-
-  const voices = [
-    { voiceURI: 'en-gb', name: 'Google UK English', lang: 'en-GB' },
-    { voiceURI: 'vi-an', name: 'Microsoft An', lang: 'vi-VN' },
-    { voiceURI: 'vi-hoaimy', name: 'Microsoft HoaiMy Online', lang: 'vi-VN' },
-  ];
-  assert.equal(pickBestSpeechVoice(voices, '', 'vi')?.voiceURI, 'vi-hoaimy');
-  assert.equal(pickBestSpeechVoice(voices, 'vi-an', 'vi')?.voiceURI, 'vi-an');
-  assert.equal(pickBestSpeechVoice(voices, '', 'en')?.voiceURI, 'en-gb');
-
-  assert.equal(GOOGLE_TTS_VOICE_URI, '__google_tts__');
-  assert.equal(hasMatchingLangVoice(voices, 'vi'), true);
-  assert.equal(hasMatchingLangVoice([{ lang: 'en-GB' }], 'vi'), false);
-
-  const chunks = splitTextForTtsAudio(
-    'Câu đầu tiên rất rõ ràng để thử nghiệm thuyết minh. Câu thứ hai tiếp tục nội dung khá dài nhằm kiểm tra việc tách đoạn thông minh theo dấu chấm câu và khoảng trắng hợp lệ.',
-    80
-  );
-  assert.equal(chunks.length >= 2, true);
-  assert.equal(chunks.every((c) => c.length <= 80), true);
-  assert.equal(
-    buildGoogleTtsAudioUrl('Xin chào', 'vi'),
-    '/api/proxy/tts?q=Xin%20ch%C3%A0o&tl=vi'
-  );
-  assert.equal(
-    normalizeWorkerTtsBase('https://dawn-frost-a1e2.usa531441.workers.dev/'),
-    'https://dawn-frost-a1e2.usa531441.workers.dev/tts'
-  );
-  assert.equal(
-    normalizeWorkerTtsBase('http://127.0.0.1:8787/segment'),
-    'http://127.0.0.1:8787/tts'
-  );
-  assert.equal(normalizeWorkerTtsBase('ftp://bad-host'), null);
-  assert.equal(
-    buildGoogleTtsAudioUrl(
-      'Xin chào',
-      'vi',
-      'https://dawn-frost-a1e2.usa531441.workers.dev'
-    ),
-    'https://dawn-frost-a1e2.usa531441.workers.dev/tts?q=Xin%20ch%C3%A0o&tl=vi'
-  );
+  const highCfg = computeHlsBufferConfig(180);
+  assert.equal(highCfg.maxBufferLength, 180);
+  assert.equal(highCfg.maxBufferSize, 270_000_000);
+  assert.equal(highCfg.maxMaxBufferLength, 600);
 });

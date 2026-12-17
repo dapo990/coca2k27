@@ -1,16 +1,15 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.19 (Zero-Vercel Cloudflare Worker `/tts` Audio Routing) committed & pushed to `origin/main` (`npm test` 69/69 pass, `npm run build` exit 0; `GET http://127.0.0.1:8787/health` confirmed `{ ok: true, tts: true }`; live E2E on `http://localhost:3000` with local Worker `8787` verified `Nghe thử` + 5 advancing Phim4K subtitle cues routed 100% via `http://127.0.0.1:8787/tts` HTTP `200` `audio/mpeg` with `0` requests to `/api/proxy/tts`, Admin `Mạng & Vercel` showing `Thuyết minh TTS (/api/proxy/tts): 0 B (0 req)`, and zero console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
+- **Status**: v2.20 (Configurable In-Player HLS Pre-Buffer Selector + Clean Removal of `Thuyết minh`) committed & pushed to `origin/main` (`npm test` 69/69 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified `[data-dubbing-btn]` and `[data-dubbing-panel]` completely removed, Admin `Mạng & Vercel` restored to 5 proxy route rows without `Thuyết minh TTS`, `[data-buffer-select]` showing `Đệm 15s–180s` with default `Đệm 45s`, changing `45 -> 120` preserved `<video>` `src` with zero HLS reload and persisted across `page.reload()`, cleanly restored `45` and reset local counters to `0 B` with zero console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
   - `npm test` -> `69/69` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
-  - `cloudflare-worker/src/index.js`, `src/lib/subtitleSpeech.ts`, `src/components/VideoPlayer.tsx`, `src/app/api/proxy/tts/route.ts` — Worker-first Google TTS routing (`normalizeWorkerTtsBase` -> `<worker>/tts?q=...&tl=...`, strict `translate.googleapis.com/translate_tts` only + `q <= 220` chars + `User-Agent: Mozilla/5.0` without `Referer`, CORS `*`) delivering `0 B` Vercel dubbing audio even on Windows Chrome, with automatic seamless fallback to `/api/proxy/tts` if Worker has not yet been redeployed with `/tts`.
-  - `src/lib/server/trafficMetrics.ts`, `src/app/api/admin/metrics/route.ts`, `src/app/api/proxy/{tts,translate}/route.ts`, `src/components/{StoreProvider,Navbar,AdminUsersDrawer}.tsx`, `src/lib/types.ts` — Full 6-route Vercel proxy byte tracking (`segment`, `hls`, `subtitle`, `tts`, `translate`, `resolve`), `https://vercel.com/ak-1748` team/deploy monitor (`VERCEL_API_TOKEN` optional + direct links), 30s/15s background polling, optional browser Notification alerts, and Navbar + Admin `> 0 MB` warning badges/banner.
-  - `src/lib/subtitleSpeech.ts`, `src/app/api/proxy/tts/route.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Dual-engine subtitle dubbing (`Thuyết minh` toggle + panel, auto-synced via `<video>` `timeupdate`, Web Speech API `speechSynthesis` for native voices with automatic fallback to `canUserAccessPlayback`-gated `GET /api/proxy/tts` serving Google TTS `audio/mpeg` without `Referer`, adaptive rate `computeAdaptiveSpeechRate`, bilingual first-line extraction, and automatic movie audio ducking).
+  - `src/lib/watchUtils.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — In-player HLS pre-buffer control (`BUFFER_SECONDS_OPTIONS` `[15, 30, 45, 60, 90, 120, 180]`, `normalizeBufferSeconds`, `computeHlsBufferConfig`, persisted in `PlayerPrefs.bufferSeconds` default `45`, synced imperatively onto `hls.config` without reloading HLS).
+  - `src/lib/server/trafficMetrics.ts`, `src/app/api/admin/metrics/route.ts`, `src/app/api/proxy/translate/route.ts`, `src/components/{StoreProvider,Navbar,AdminUsersDrawer}.tsx`, `src/lib/types.ts` — 5-route Vercel proxy byte tracking (`segment`, `hls`, `subtitle`, `translate`, `resolve`), `https://vercel.com/ak-1748` team/deploy monitor (`VERCEL_API_TOKEN` optional + direct links), 30s/15s background polling, optional browser Notification alerts, and Navbar + Admin `> 0 MB` warning badges/banner.
   - `src/lib/subtitleStyle.ts`, `src/app/globals.css`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — Persisted `PlayerPrefs.subtitleStyle` (`12–44px` size, 6 fonts, text color + swatches, background color + `0–100%` opacity, `none`/`shadow`/`thin`/`thick` border + edge color, `B`/`I`/`U`), live preview + reset panel (`Kiểu chữ`), and 8 CSS custom properties bound to `video::cue`.
   - `src/lib/subtitleTranslate.ts`, `src/app/api/proxy/translate/route.ts`, `src/components/VideoPlayer.tsx`, `src/lib/types.ts`, `src/lib/sources/defaults.ts` — 3-tier resilient subtitle translator (`google-direct` -> `POST /api/proxy/translate` -> browser-direct `api.mymemory.translated.net` `<= 400`-char chunks, `0 B` Vercel for direct & MyMemory), `translatedLinesCacheRef` caching, and `useMemo`-driven zero-network `Song ngữ` toggling (`buildVttFromTranslatedLines`), enabled by default (`autoTranslateSub: true`, `translateSubTarget: 'vi'`).
   - `src/app/api/proxy/hls/route.ts`, `src/lib/downloader.ts`, `src/components/{VideoPlayer,DownloadButton,BatchDownloadPanel}.tsx` — Zero-Vercel iOS Safari & Downloader Worker routing (`/api/proxy/hls` rewrites `proxySegments=1` segments to `SiteSettings.segmentProxyUrl` Worker; Safari native HLS routes directly via Worker or clean Embed; `downloadHlsEpisode` strips disguised PNG TS headers client-side and falls back to Worker).
@@ -49,11 +48,21 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Paste updated `cloudflare-worker/src/index.js` into Cloudflare Worker `dawn-frost-a1e2.usa531441.workers.dev` and click **Deploy** so production TTS audio runs at `0 B` via Worker (until deployed, app falls back seamlessly to `/api/proxy/tts`).
+  - Changes pushed to `origin/main`; Vercel (`https://coca2k27.vercel.app/`) auto-deploys from `main`. Viewers can pick **`Đệm 15s–180s`** right in the HLS player toolbar (default `45s`, persisted per account without interrupting playback), and `Thuyết minh` has been completely removed.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-17 — v2.20 In-Player HLS Pre-Buffer Selector & Complete Removal of `Thuyết minh` (Commit & Push)
+- **Files Touched**:
+  - Deleted `src/lib/subtitleSpeech.ts` and `src/app/api/proxy/tts/route.ts`.
+  - `src/lib/watchUtils.ts`, `src/lib/types.ts`, `src/lib/sources/defaults.ts`: Added `BUFFER_SECONDS_OPTIONS` (`15, 30, 45, 60, 90, 120, 180`), `normalizeBufferSeconds`, `computeHlsBufferConfig`, and `PlayerPrefs.bufferSeconds` (default `45`), removing all `dubbing*` and `tts*` fields.
+  - `src/components/VideoPlayer.tsx`: Added `[data-buffer-select="true"]` (`Đệm 15s–180s`) next to playback speed with imperative `hls.config` updates (no HLS reload), and removed all `Thuyết minh` state, `<audio>`, Web Speech handlers, and UI controls while preserving `Phụ đề`, `Kiểu chữ`, `Google Dịch`, and `Song ngữ`.
+  - `src/lib/server/trafficMetrics.ts`, `src/components/AdminUsersDrawer.tsx`, `cloudflare-worker/src/index.js`: Removed `'tts'` category/row and `/tts` Worker branch (leaving 5 proxy route rows and `/segment` + `/health`).
+  - `tests/{v13-features,v22-auth-rbac}.test.ts`: Replaced `subtitleSpeech` & `tts` assertions with `normalizeBufferSeconds` / `computeHlsBufferConfig` unit tests (`69` total tests).
+- **Why / Root Cause**: User requested an in-player control to adjust pre-buffered seconds for smoother playback and asked to remove the subtitle dubbing feature.
+- **Verification**: `npm test` (`69/69` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000`: verified zero `[data-dubbing-*]` nodes, 5 clean rows in Admin `Mạng & Vercel`, `[data-buffer-select]` default `45` -> `120` kept `<video>` `src` unchanged and persisted across reload, restored cleanly to `45`, and reset local metrics to `0 B`.
 
 ### 2026-12-17 — v2.19 Zero-Vercel Cloudflare Worker `/tts` Audio Routing (Commit & Push)
 - **Files Touched**:

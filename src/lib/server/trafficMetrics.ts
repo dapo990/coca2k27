@@ -6,7 +6,6 @@ export type TrafficCategory =
   | 'hls'
   | 'subtitle'
   | 'resolve'
-  | 'tts'
   | 'translate';
 
 const METRICS_KEY_PREFIX = 'phimgop:metrics:vercel:';
@@ -70,8 +69,6 @@ export async function getMonthlyVercelTraffic(
   const subtitleBytes = h.subtitleBytes || 0;
   const resolveRequests = h.resolveRequests || 0;
   const resolveBytes = h.resolveBytes || 0;
-  const ttsRequests = h.ttsRequests || 0;
-  const ttsBytes = h.ttsBytes || 0;
   const translateRequests = h.translateRequests || 0;
   const translateBytes = h.translateBytes || 0;
 
@@ -90,8 +87,6 @@ export async function getMonthlyVercelTraffic(
     subtitleBytes,
     resolveRequests,
     resolveBytes,
-    ttsRequests,
-    ttsBytes,
     translateRequests,
     translateBytes,
     totalProxyBytes:
@@ -99,14 +94,12 @@ export async function getMonthlyVercelTraffic(
       hlsBytes +
       subtitleBytes +
       resolveBytes +
-      ttsBytes +
       translateBytes,
     totalProxyRequests:
       segmentRequests +
       hlsRequests +
       subtitleRequests +
       resolveRequests +
-      ttsRequests +
       translateRequests,
     updatedAt,
   };

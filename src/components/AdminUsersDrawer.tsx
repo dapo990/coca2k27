@@ -1784,12 +1784,6 @@ export function AdminUsersDrawer() {
                           highlight: 'neutral',
                         },
                         {
-                          label: 'Thuyết minh TTS (/api/proxy/tts)',
-                          reqs: vercelMetrics.ttsRequests || 0,
-                          bytes: vercelMetrics.ttsBytes || 0,
-                          highlight: (vercelMetrics.ttsBytes || 0) > 0 ? 'warn' : 'ok',
-                        },
-                        {
                           label: 'Dịch dự phòng (/api/proxy/translate)',
                           reqs: vercelMetrics.translateRequests || 0,
                           bytes: vercelMetrics.translateBytes || 0,

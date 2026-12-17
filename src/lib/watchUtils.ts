@@ -161,3 +161,21 @@ export function shouldTriggerOutroSkip(
   if (duration <= outroSec + 30) return false;
   return currentTime >= duration - outroSec;
 }
+
+export const BUFFER_SECONDS_OPTIONS = [15, 30, 45, 60, 90, 120, 180] as const;
+
+export function normalizeBufferSeconds(raw?: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 45;
+  return Math.min(180, Math.max(15, Math.round(raw)));
+}
+
+export function computeHlsBufferConfig(bufferSeconds?: number): {
+  maxBufferLength: number;
+  maxBufferSize: number;
+  maxMaxBufferLength: number;
+} {
+  const maxBufferLength = normalizeBufferSeconds(bufferSeconds);
+  const maxBufferSize = Math.max(60, Math.round(maxBufferLength * 1.5)) * 1_000_000;
+  const maxMaxBufferLength = Math.max(600, maxBufferLength * 2);
+  return { maxBufferLength, maxBufferSize, maxMaxBufferLength };
+}
