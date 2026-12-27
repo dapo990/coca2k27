@@ -1,13 +1,14 @@
 # CHANGE NOTES — PhimGộp
 
 ## Quick-Resume Snapshot
-- **Status**: v2.24 (On-Demand Daily Time-Series Traffic Statistics in Admin → `Mạng & Vercel`) verified & ready for commit/push to `origin/main` (`npm test` 73/73 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified `[data-traffic-history-card="true"]` starts collapsed with 0 `/api/admin/metrics/history` requests before clicking `[data-load-traffic-history-btn="true"]`, renders 14 daily bars + table rows on click, switches cleanly to `7 ngày` (`GET ?days=7` HTTP 200), and collapses on `Thu gọn` with `0` console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
+- **Status**: v2.25 (Watch Progress Bar & Watched / Last-Episode Badges Across All Movie Rows) verified & ready for commit/push to `origin/main` (`npm test` 74/74 pass, `npm run build` exit 0; live E2E on `http://localhost:3000` verified `Hố Đen Tử Thần` (`Đang xem · 11%`, `width: 11%`), `Oppenheimer` (`Đang xem · 4%`, `width: 4%`) on Home and Search with uniform card heights (`380px` Home / `383.52px` Search), zero overlap with Admin source pills, zero clipping, and `0` console/page errors; `.env.local`, `.data/`, and `phim4khls.JPG` excluded from git).
 - **Tech Stack**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, `hls.js`, `mux.js`, `lucide-react`, PWA (`manifest.ts` + `sw.js`), Cloudflare Worker (`cloudflare-worker/`).
 - **Verified Commands**:
-  - `npm test` -> `73/73` passing (`tsx --test tests/*.test.ts`)
+  - `npm test` -> `74/74` passing (`tsx --test tests/*.test.ts`)
   - `npm run build` -> Next.js production build & typecheck passing (exit 0)
   - `npm run start -- -p 3000` -> Local production server verified (`http://localhost:3000`, stopped after verification); Vercel deploy at `coca2k27.vercel.app`
 - **Key Entry Points**:
+  - `src/lib/watchUtils.ts`, `src/components/MovieCard.tsx`, `src/components/TopTrendingRail.tsx` — Added `resolveMovieWatchBadge` (matches `history` + `watchedMap` across sources; outputs `Đang xem · X%`, `Tập X · Y%`, `Đã xem`, `Đã xem Tập X/Y`, or `Đã xem · Tập X`), rendered compact `[data-watch-status]` badge + `[data-watch-progress-bar="true"]` progress bar inside poster bounds, deep-links `buildWatchHref` to `resumeEpisodeSlug`, and shifts Admin source pills up to `bottom-8` to prevent overlap while keeping card heights uniform.
   - `src/lib/types.ts`, `src/lib/server/trafficMetrics.ts`, `src/app/api/admin/metrics/history/route.ts`, `src/components/AdminUsersDrawer.tsx` — Daily UTC+7 buckets (`phimgop:metrics:vercel:daily:YYYY-MM-DD`) updated alongside monthly metrics in `recordVercelTraffic`, Admin-only `GET /api/admin/metrics/history?days=7|14|30` returning `points` (`deltaBytes`, `cumulativeBytes`) & `summary` (`todayBytes`, `yesterdayBytes`, `todayDeltaBytes`, `avgDailyBytes`, `peakDate`), and on-demand collapsible chart + table card `[data-traffic-history-card="true"]` loaded strictly on button click.
   - `src/lib/server/db.ts`, `src/components/{StoreProvider,AdminUsersDrawer}.tsx` — Added 60s cloned in-memory server cache (`GLOBAL_CONFIG_CACHE_TTL_MS = 60_000`, `clearGlobalConfigCache`) on `getGlobalSources`/`saveGlobalSources` and `getSiteSettings`/`saveSiteSettings`; relaxed Admin background `/api/admin/metrics` polling from `30s` -> `5m` (`300_000`) and open-drawer `Mạng & Vercel` auto-watch polling from `15s` -> `60s` (`60_000`, label `Tự theo dõi: 60s`).
   - `cloudflare-worker/src/index.js`, `src/lib/hlsTransport.ts`, `src/components/VideoPlayer.tsx`, `src/lib/downloader.ts` — Extended Worker with `/hls` (ad-discontinuity stripping + Worker-origin `.m3u8`/`.ts` rewriting), `/subtitle` (upstream fetch + SRT->VTT normalization), and `/health` `routes` manifest; added `normalizeWorkerOriginBase`, `normalizeWorkerHlsBase`, `normalizeWorkerSubtitleBase`, and `SmartDirectHlsLoader` Worker-origin pass-through; routed `VideoPlayer` (Chrome `hls.js` + iOS Safari native + auto `.vtt`) and `downloader.ts` via Worker first with seamless 1-step fallback to Vercel `/api/proxy/hls` and `/api/proxy/subtitle`.
@@ -53,11 +54,20 @@
   - `next.config.mjs` MUST keep `images: { unoptimized: true }`.
   - `watch/[source]/[slug]/page.tsx` header bar MUST keep `relative z-20`.
 - **Immediate Next Steps**:
-  - Live on Vercel (`https://coca2k27.vercel.app/`), Worker `dawn-frost-a1e2` is already deployed with `/hls`, `/subtitle`, `/segment`, and `/health`, and Admin can view on-demand daily growth charts in **Mạng & Vercel → Xem thống kê theo thời gian**.
+  - Watch progress bars and watched/last-episode badges across all Home/Browse/Search/Top 10 cards are live on `origin/main` (v2.25); Vercel auto-deploys from `main`.
 
 ---
 
 ## Chronological Change Log
+
+### 2026-12-27 — v2.25 Watch Progress Bars & Watched Episode Badges on Movie Rows (Commit & Push)
+- **Files Touched**:
+  - `src/lib/watchUtils.ts`: Added `MovieWatchBadgeInfo` and `resolveMovieWatchBadge` (cross-source lookup across `history` and `watchedMap`, episode-number extraction, series total-episode parsing, `watching` progress `%` vs `watched` / `Đã xem Tập X/Y` / `Đã xem · Tập X`).
+  - `src/components/MovieCard.tsx`: Rendered `[data-watch-status]`, `[data-watch-badge-label="true"]`, and `[data-watch-progress-bar="true"]` inside the poster container, passed `resumeEpisodeSlug` to `buildWatchHref`, and shifted Admin source pills to `bottom-8` when overlaid so card height remains unchanged.
+  - `src/components/TopTrendingRail.tsx`: Added the same progress bar, watched/episode badge, `resumeEpisodeSlug` deep-link, and `bottom-8` Admin pill spacing.
+  - `tests/v13-features.test.ts`: Added unit tests covering unwatched, single movie watching/finished, series mid-episode, series `X/Y`, and series unknown total (`74` tests total).
+- **Why / Root Cause**: User requested showing progress bars for currently watching movies and watched/episode-reached badges directly across all movie rows.
+- **Verification**: `npm test` (`74/74` pass), `npm run build` (exit 0), and live E2E on `http://localhost:3000`: verified `Hố Đen Tử Thần` (`Đang xem · 11%`), `Oppenheimer` (`Đang xem · 4%`) on Home and Search with uniform heights (`380px` Home / `383.52px` Search), zero pill overlap or clipping, and `0` console/page errors.
 
 ### 2026-12-17 — v2.24 On-Demand Daily Time-Series Traffic Statistics in Admin (Commit & Push)
 - **Files Touched**:

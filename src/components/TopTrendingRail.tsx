@@ -2,10 +2,11 @@
 
 import React, { useRef } from 'react';
 import Link from 'next/link';
-import { ChevronLeft, ChevronRight, Flame, Info, Play } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Flame, Info, Play } from 'lucide-react';
 import { ImdbBadge } from './ImdbBadge';
 import { buildWatchHref } from './MovieCard';
 import { useStore } from './StoreProvider';
+import { resolveMovieWatchBadge } from '@/lib/watchUtils';
 import type { UnifiedMovie } from '@/lib/types';
 
 export function TopTrendingRail({
@@ -22,7 +23,7 @@ export function TopTrendingRail({
   hoverDelayMs?: number;
 }) {
   const railRef = useRef<HTMLDivElement>(null);
-  const { openQuickView, isAdmin } = useStore();
+  const { openQuickView, isAdmin, history, watchedMap } = useStore();
 
   if (movies.length === 0) return null;
 
@@ -71,7 +72,11 @@ export function TopTrendingRail({
         className="no-scrollbar flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory"
       >
         {movies.map((movie, idx) => {
-          const href = buildWatchHref(movie);
+          const watchBadge = resolveMovieWatchBadge(movie, history, watchedMap);
+          const href = buildWatchHref({
+            ...movie,
+            episodeSlug: watchBadge?.resumeEpisodeSlug,
+          });
           const poster = movie.posterUrl || movie.thumbUrl;
           const rank = idx + 1;
           const isCountingDown = hoverCountdownKey === movie.canonicalKey;
@@ -124,7 +129,11 @@ export function TopTrendingRail({
                     </div>
 
                     {isAdmin && (
-                      <div className="absolute bottom-1.5 left-1.5 right-1.5 flex flex-wrap gap-1">
+                      <div
+                        className={`absolute left-1.5 right-1.5 flex flex-wrap gap-1 ${
+                          watchBadge ? 'bottom-8' : 'bottom-1.5'
+                        }`}
+                      >
                         {movie.sources.slice(0, 2).map((src) => (
                           <span
                             key={src.sourceId}
@@ -137,6 +146,42 @@ export function TopTrendingRail({
                             {src.sourceName}
                           </span>
                         ))}
+                      </div>
+                    )}
+
+                    {watchBadge && (
+                      <div
+                        data-watch-status={watchBadge.status}
+                        className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] flex flex-col gap-1"
+                      >
+                        <div className="px-1.5">
+                          <span
+                            data-watch-badge-label="true"
+                            className={`inline-flex max-w-full items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[10px] font-bold shadow backdrop-blur-sm ${
+                              watchBadge.status === 'watched'
+                                ? 'bg-emerald-500/90 text-cinema-bg'
+                                : 'border border-cinema-gold/50 bg-cinema-bg/90 text-cinema-gold'
+                            }`}
+                          >
+                            {watchBadge.status === 'watched' && (
+                              <Check className="h-3 w-3 shrink-0" />
+                            )}
+                            <span className="truncate">{watchBadge.label}</span>
+                          </span>
+                        </div>
+                        {!isCountingDown && (
+                          <div className="h-1.5 w-full bg-black/75">
+                            <div
+                              data-watch-progress-bar="true"
+                              className={`h-full transition-all ${
+                                watchBadge.status === 'watched'
+                                  ? 'bg-emerald-400'
+                                  : 'bg-cinema-gold'
+                              }`}
+                              style={{ width: `${watchBadge.progressPct}%` }}
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
 

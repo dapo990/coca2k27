@@ -1,10 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import Link from 'next/link';
-import { Film, Info, Play } from 'lucide-react';
+import { Check, Film, Info, Play } from 'lucide-react';
 import { ImdbBadge } from './ImdbBadge';
 import { useStore } from './StoreProvider';
+import { resolveMovieWatchBadge } from '@/lib/watchUtils';
 import type { UnifiedMovie } from '@/lib/types';
 
 export function buildWatchHref(movie: {
@@ -39,8 +40,15 @@ export function MovieCard({
   isHoverCountdownActive?: boolean;
   hoverDelayMs?: number;
 }) {
-  const { openQuickView, isAdmin } = useStore();
-  const href = buildWatchHref(movie);
+  const { openQuickView, isAdmin, history, watchedMap } = useStore();
+  const watchBadge = useMemo(
+    () => resolveMovieWatchBadge(movie, history, watchedMap),
+    [movie, history, watchedMap]
+  );
+  const href = buildWatchHref({
+    ...movie,
+    episodeSlug: watchBadge?.resumeEpisodeSlug,
+  });
   const poster = movie.posterUrl || movie.thumbUrl;
 
   return (
@@ -89,7 +97,11 @@ export function MovieCard({
         </div>
 
         {isAdmin && movie.sources.length > 0 && (
-          <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1">
+          <div
+            className={`absolute left-2 right-2 flex flex-wrap gap-1 ${
+              watchBadge ? 'bottom-8' : 'bottom-2'
+            }`}
+          >
             {movie.sources.map((src) => (
               <span
                 key={src.sourceId}
@@ -102,6 +114,38 @@ export function MovieCard({
                 {src.sourceName}
               </span>
             ))}
+          </div>
+        )}
+
+        {watchBadge && (
+          <div
+            data-watch-status={watchBadge.status}
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] flex flex-col gap-1"
+          >
+            <div className="px-2">
+              <span
+                data-watch-badge-label="true"
+                className={`inline-flex max-w-full items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-[10px] font-bold shadow backdrop-blur-sm ${
+                  watchBadge.status === 'watched'
+                    ? 'bg-emerald-500/90 text-cinema-bg'
+                    : 'border border-cinema-gold/50 bg-cinema-bg/90 text-cinema-gold'
+                }`}
+              >
+                {watchBadge.status === 'watched' && <Check className="h-3 w-3 shrink-0" />}
+                <span className="truncate">{watchBadge.label}</span>
+              </span>
+            </div>
+            {!isHoverCountdownActive && (
+              <div className="h-1.5 w-full bg-black/75">
+                <div
+                  data-watch-progress-bar="true"
+                  className={`h-full transition-all ${
+                    watchBadge.status === 'watched' ? 'bg-emerald-400' : 'bg-cinema-gold'
+                  }`}
+                  style={{ width: `${watchBadge.progressPct}%` }}
+                />
+              </div>
+            )}
           </div>
         )}
 

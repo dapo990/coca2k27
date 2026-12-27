@@ -13,6 +13,7 @@ import {
   normalizeBufferSeconds,
   normalizeEpisodeWatchKey,
   parseClockToSeconds,
+  resolveMovieWatchBadge,
   resolveResumeSeconds,
   shouldTriggerOutroSkip,
 } from '../src/lib/watchUtils';
@@ -371,4 +372,149 @@ test('normalizeBufferSeconds and computeHlsBufferConfig clamp and scale pre-buff
   assert.equal(highCfg.maxBufferLength, 180);
   assert.equal(highCfg.maxBufferSize, 270_000_000);
   assert.equal(highCfg.maxMaxBufferLength, 600);
+});
+
+test('resolveMovieWatchBadge shows progress bars for watching items and episode badges for watched series', () => {
+  const makeEntry = (overrides: Partial<WatchHistoryEntry>): WatchHistoryEntry => ({
+    canonicalKey: 'oppenheimer::2023',
+    sourceId: 'kkphim',
+    slug: 'oppenheimer',
+    name: 'Oppenheimer',
+    originName: 'Oppenheimer',
+    posterUrl: '',
+    thumbUrl: '',
+    episodeSlug: 'full',
+    episodeName: 'Full',
+    serverName: 'Vietsub',
+    currentTime: 600,
+    duration: 1200,
+    updatedAt: 1000,
+    ...overrides,
+  });
+
+  const singleMovie = {
+    canonicalKey: 'oppenheimer::2023',
+    primarySlug: 'oppenheimer',
+    name: 'Oppenheimer',
+    originName: 'Oppenheimer',
+    type: 'single',
+    episodeCurrent: 'Full',
+    episodeTotal: '1',
+    sources: [{ sourceId: 'kkphim', sourceName: 'KKPhim', slug: 'oppenheimer', supportsHls: true }],
+  };
+
+  // Unwatched movie returns null
+  assert.equal(resolveMovieWatchBadge(singleMovie, [], {}), null);
+
+  // Single movie mid-way
+  assert.deepEqual(
+    resolveMovieWatchBadge(singleMovie, [makeEntry({ currentTime: 600, duration: 1200 })], {}),
+    {
+      status: 'watching',
+      progressPct: 50,
+      label: 'Đang xem · 50%',
+      isSeries: false,
+      resumeEpisodeSlug: 'full',
+    }
+  );
+
+  // Single movie finished via >= 92%
+  assert.deepEqual(
+    resolveMovieWatchBadge(singleMovie, [makeEntry({ currentTime: 1120, duration: 1200 })], {}),
+    {
+      status: 'watched',
+      progressPct: 100,
+      label: 'Đã xem',
+      isSeries: false,
+    }
+  );
+
+  // Single movie finished via watchedMap
+  assert.deepEqual(
+    resolveMovieWatchBadge(singleMovie, [], { 'oppenheimer::2023': ['full'] }),
+    {
+      status: 'watched',
+      progressPct: 100,
+      label: 'Đã xem',
+      isSeries: false,
+    }
+  );
+
+  const seriesMovie = {
+    canonicalKey: 'glory::2022',
+    primarySlug: 'vinh-quang-trong-thu-han',
+    name: 'Vinh Quang Trong Thù Hận',
+    originName: 'The Glory',
+    type: 'series',
+    episodeCurrent: 'Hoàn Tất (16/16)',
+    episodeTotal: '16',
+    sources: [{ sourceId: 'kkphim', sourceName: 'KKPhim', slug: 'vinh-quang-trong-thu-han', supportsHls: true }],
+  };
+
+  // Series mid-episode
+  assert.deepEqual(
+    resolveMovieWatchBadge(
+      seriesMovie,
+      [
+        makeEntry({
+          canonicalKey: 'glory::2022',
+          slug: 'vinh-quang-trong-thu-han',
+          name: 'Vinh Quang Trong Thù Hận',
+          originName: 'The Glory',
+          episodeSlug: 'tap-05',
+          episodeName: 'Tập 5',
+          currentTime: 1200,
+          duration: 2400,
+        }),
+      ],
+      {}
+    ),
+    {
+      status: 'watching',
+      progressPct: 50,
+      label: 'Tập 5 · 50%',
+      episodeLabel: 'Tập 5',
+      isSeries: true,
+      resumeEpisodeSlug: 'tap-05',
+    }
+  );
+
+  // Series watched up to Tập 5/16
+  assert.deepEqual(
+    resolveMovieWatchBadge(
+      seriesMovie,
+      [],
+      { 'glory::2022': ['num:1', 'num:2', 'num:3', 'num:4', 'num:5'] }
+    ),
+    {
+      status: 'watched',
+      progressPct: 31,
+      label: 'Đã xem Tập 5/16',
+      episodeLabel: 'Tập 5',
+      isSeries: true,
+      resumeEpisodeSlug: undefined,
+    }
+  );
+
+  // Series with unknown total watched up to Tập 8
+  const unknownTotalSeries = {
+    ...seriesMovie,
+    episodeCurrent: 'Tập 8',
+    episodeTotal: undefined,
+  };
+  assert.deepEqual(
+    resolveMovieWatchBadge(
+      unknownTotalSeries,
+      [],
+      { 'glory::2022': ['num:1', 'num:8'] }
+    ),
+    {
+      status: 'watched',
+      progressPct: 100,
+      label: 'Đã xem · Tập 8',
+      episodeLabel: 'Tập 8',
+      isSeries: true,
+      resumeEpisodeSlug: undefined,
+    }
+  );
 });
